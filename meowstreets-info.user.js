@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.55.4
+// @version      0.55.6
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1010,6 +1010,24 @@
       .tf-slot.msx-best { outline:2px solid #7bd88f; outline-offset:-2px; border-radius:8px; }
       .msx-bestseat { display:block; margin:4px 0 0; font-size:11px; line-height:1.3; font-weight:600; color:var(--ms-smoke, #8d9289); text-align:center; text-transform:none; letter-spacing:normal; white-space:normal; }
       .msx-bestseat.is-best { font-weight:700; color:#7bd88f; }
+      .msx-jobpick { margin:6px 0; padding:6px 10px; border-radius:8px; font-weight:700; color:#7bd88f; background:rgba(123,216,143,.12); border:1px solid #7bd88f; }
+      td small.msx-jobpick { display:block; margin:4px 0 0; padding:3px 6px; font-size:11px; }
+      .msx-jobwarn { margin:6px 0; padding:5px 10px; border-radius:8px; font-weight:600; font-size:12px; color:#e8b04a; background:rgba(232,176,74,.1); border:1px solid #e8b04a; }
+      .msx-lockstate { flex-basis:100%; display:flex; flex-wrap:wrap; gap:2px 10px; font-size:11px; color:var(--ms-smoke, #8d9289); text-decoration:none; }
+      .msx-lockstate:hover { text-decoration:underline; }
+      .msx-lockstate .is-on b { color:var(--ms-green, #5fd38d); }
+      .msx-lockstate .is-now b { color:#e8b04a; }
+      .msx-lockstate .is-off b { color:var(--ms-red, #eb6561); }
+      article.msx-joblockhost { min-height:150px; }
+      .msx-jobcover .msx-lockcard { position:static; padding:10px 12px; font-size:12px; }
+      .msx-lockgo { color:var(--msx-crew); font-weight:600; }
+      .msx-lockgo[hidden] { display:none; }
+      button.msx-planlocked { opacity:.35; cursor:not-allowed; filter:grayscale(1); }
+      .msx-planbar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:space-between; margin:0 0 8px; padding:6px 10px; border-radius:8px;
+        border:1px solid var(--ms-red, #eb6561); font-size:12px; font-weight:600; color:var(--ms-bone, #e7ede1); }
+      @keyframes msxFlash { 0%, 100% { box-shadow:none; } 30%, 70% { box-shadow:0 0 0 2px #e8b04a; } }
+      #msx-account label.msx-acc-flash { border-radius:6px; animation:msxFlash 1.2s ease 3; background:rgba(232,176,74,.12); }
+      .msx-jobwarn.is-soft { color:var(--ms-smoke, #8d9289); border-color:var(--ms-smoke, #8d9289); background:transparent; }
       .msx-launchnow { margin:8px 0; padding:6px 10px; border-radius:8px; font-weight:700; color:#7bd88f; background:rgba(123,216,143,.12); border:1px solid #7bd88f; }
       .msx-xpline { margin-top:2px; font-size:11px; line-height:1.3; color:var(--ms-smoke, #8d9289); font-variant-numeric:tabular-nums; }
       .msx-muggable { display:inline-flex; align-items:center; vertical-align:middle; margin-left:4px; cursor:help; }
@@ -1233,8 +1251,9 @@
   // level and gear), crewOff (our crew's data), shareBank (your bank deposits, for a 💳 bank loan; opt-in), keyData
   // (the server may also read public pages with your Public key; opt-in).
   // lockOff (0.55.0, user request 2026-11-26): 🔒 crime lock before the daily reset, on by default. The hours setting
-  // (lockHours) was dropped in 0.55.3: the lock is nerve-only now.
-  const DEFAULT_SETTINGS = { events: true, shareOff: false, shareStats: false, statsNudgeOff: false, fightOff: false, crewOff: false, shareBank: false, keyData: false, lockOff: false };
+  // (lockHours) was dropped in 0.55.3: the lock is nerve-only now. jobOff (0.55.6, user 2026-11-28): the 🧰 job lock,
+  // on by default too (crew jobs first, then the chain, then crimes); ticking it off is "off for good".
+  const DEFAULT_SETTINGS = { events: true, shareOff: false, shareStats: false, statsNudgeOff: false, fightOff: false, crewOff: false, shareBank: false, keyData: false, lockOff: false, jobOff: false };
   let settings = { ...DEFAULT_SETTINGS };
   try {
     const saved = JSON.parse(GM_getValue(SETTINGS_KEY, 'null'));
@@ -3079,7 +3098,7 @@
   function updateChainPill() {
     const el = document.querySelector('.msx-chain');
     if (!el) return;
-    const show = !!el.querySelector('.msx-crewjob-inline, .msx-contracts, .msx-lockline');
+    const show = !!el.querySelector('.msx-crewjob-inline, .msx-contracts, .msx-lockline, .msx-lockstate');
     const want = show ? '' : 'none';
     if (el.style.display !== want) el.style.display = want;
   }
@@ -5999,35 +6018,235 @@
   // null when off or not in our crew; else { reset, window, locked, unlocked, plan } (window = the lock matters now:
   // you can spend less than your max; unlocked = by you, until this reset). cost = the nerve this page needs (locked
   // only when you can't spend that much). Nerve not known yet: nothing is locked (0.55.3, it's on all day).
+  // 0.55.6: with "save nerve for my next crew job" on, the job plan too; whichever leaves less to spend decides
+  // (plan.why 'reset' or 'job').
+  // 0.55.6 (user 2026-11-28: "joining crew jobs ... before spending their nerve. Secondary is chain, and finally crimes"):
+  // two locks, both on by default. 🧰 job lock (not in a job: locked until you join or start the best one; in a running
+  // job: keep the next seat's nerve) and ⛓️ chain lock (the reset). Each is 'on', 'now' (Unlock for now: off until the
+  // 00:00 UTC reset) or 'off' (ticked off in Account → Extra Info: "Turn off for good" takes you there). Whichever
+  // leaves less to spend decides; a tie goes to the job lock (jobs first). lockers = the locks that cover this cost.
+  const JOB_UNLOCK_KEY = 'ms_job_lock_unlock_v1'; // the reset (ms) a job lock "Unlock for now" is for
+  const LOCK_FLASH_KEY = 'ms_lock_flash_v1'; // "Turn off for good": which box to highlight on the Account page
+  const resetAt = (now = Date.now()) => (Math.floor(now / 86400000) + 1) * 86400000;
+  function lockState(kind, now = Date.now()) {
+    if (kind === 'job' ? settings.jobOff : settings.lockOff) return 'off';
+    return Number(GM_getValue(kind === 'job' ? JOB_UNLOCK_KEY : LOCK_UNLOCK_KEY, 0)) === resetAt(now) ? 'now' : 'on';
+  }
   function crimeLock(now = Date.now(), cost = 1) {
-    if (settings.lockOff || !inOwnCrew()) return null;
-    const reset = (Math.floor(now / 86400000) + 1) * 86400000;
-    const mine = Number(GM_getValue(LOCK_UNLOCK_KEY, 0)) === reset;
-    const plan = nervePlan(now);
-    const near = !!plan && plan.spend < plan.max;
-    return { reset, window: near, plan, locked: !!plan && !mine && plan.spend < cost, unlocked: mine };
+    if (!inOwnCrew()) return null;
+    const chain = lockState('chain', now), job = lockState('job', now);
+    if (chain === 'off' && job === 'off') return null;
+    const reset = resetAt(now);
+    const base = nervePlan(now);
+    const rp = base && chain === 'on' ? Object.assign({ why: 'reset' }, base) : null;
+    const jp = base && job === 'on' ? jobGate(now, base) : null;
+    let plan = rp;
+    if (jp && (!plan || jp.spend <= plan.spend)) plan = jp;
+    const lockers = [];
+    if (jp && jp.spend < cost) lockers.push('job');
+    if (rp && rp.spend < cost) lockers.push('chain');
+    return { reset, chain, job, window: !!plan && plan.spend < plan.max, plan, lockers, locked: !!plan && plan.spend < cost, unlocked: chain === 'now' || job === 'now' };
+  }
+
+  // ─── 🧰 Crew jobs: the best one to join or start, and saving nerve for it (0.55.6) ───
+  // User 2026-11-28: "lock nerve use before the job your in is done so you have enough nerve to join another after. And
+  // the amount of nerve saved is based on joining the highest crew job you can, that is recruiting or not started"
+  // (opt-in, Account → Extra Info; works with the reset lock; crew jobs are never locked, so joining jobs comes first).
+  // Also "a thing by the job that says join this job!", a warning on lower jobs, and "tell them to start a job that has
+  // not been started yet". Order (the user's, as the bot's job pings): Bank > Casino > Dockside > Armoured van >
+  // Warehouse > Corner shakedown; Fish market skim never (the bot asks for those to be scrapped). The game lets a cat
+  // be in one job at a time ("Finish it before you plan another"; Join is greyed), so the marks only show when you're
+  // in none. Every page carries the crew's jobs (crewJobs, crewJobTiers, activeJobId), so no page visit is needed.
+  const JOB_ORDER = [7, 6, 4, 5, 3, 1];
+  const jobNm = (t) => String(t.name || '').replace(/^The /, ''); // "a Bank of Whiskers", not "a The Bank of Whiskers"
+  const myJob = () => ((apiState && apiState.myCrewJobs) || []).find((j) => j.mine && (j.status === 'running' || j.status === 'planning')) || null;
+  // The best job at time `at` (now by default): { kind: 'join' | 'start', tier, job }. A job of a kind is "free" when
+  // one is recruiting with an open seat (join), or none can block a new one (start): the four big jobs run one of each
+  // kind at a time, so a running one blocks until it ends (one ending by `at` doesn't); the others can run many.
+  function bestJob(at = Date.now()) {
+    const lvl = apiState && apiState.playerLevel;
+    const tiers = (apiState && apiState.crewJobTiers) || [];
+    const jobs = ((apiState && apiState.myCrewJobs) || []).filter((j) => j.status === 'running' || j.status === 'planning');
+    const cap = apiState.caps && apiState.caps.nerve > 0 ? apiState.caps.nerve : Infinity;
+    if (!Number.isFinite(lvl) || !tiers.length) return null;
+    for (const n of JOB_ORDER) {
+      const t = tiers.find((x) => x.tier === n);
+      if (!t || !(t.level <= lvl) || t.nerve > cap) continue; // a seat over your max nerve: you could never join it
+      const same = jobs.filter((j) => j.tier === n);
+      // Two of a kind recruiting: the one with the most cats (it launches sooner; the crew doesn't split).
+      const open = same.filter((j) => j.status === 'planning' && (j.members || []).length < (j.maxMembers || t.maxMembers || 99))
+        .sort((a, b) => (b.members || []).length - (a.members || []).length)[0];
+      if (open) return { kind: 'join', tier: t, job: open };
+      if (t.oneAtATime && same.some((j) => j.status === 'planning' || !(j.endsAt && j.endsAt <= at))) continue;
+      return { kind: 'start', tier: t, job: null };
+    }
+    return null;
+  }
+  // The job plan: while you're in a running job, nerve you can spend = nerve + regen until it ends − the seat cost of
+  // the best job then (your own big job ending frees its kind, so a Bank cat saves for another Bank).
+  function jobPlan(now, base) {
+    const j = myJob();
+    if (!j || j.status !== 'running' || !(j.endsAt > now)) return null;
+    const next = bestJob(j.endsAt);
+    if (!next || !(next.tier.nerve > 0)) return null;
+    const regen = Math.floor(((j.endsAt - now) / 60000) * (apiState.nerveRegen > 0 ? apiState.nerveRegen : 0.2));
+    const keep = Math.min(next.tier.nerve, base.max);
+    return Object.assign({}, base, { why: 'job', regen, keep, spend: Math.max(0, base.nerve + regen - keep), until: j.endsAt, jobName: j.name, target: jobNm(next.tier) });
+  }
+  // The 🧰 job lock's plan (0.55.6, on by default): in a running job, jobPlan above (only near its end does it hold
+  // nerve back). In a recruiting job that has the cats it needs: launch it first (spend 0). In a recruiting job still
+  // short of cats: nothing (your seat's nerve is paid; the chain lock still counts). In no job: join or start the best
+  // one first (spend 0), saying when your nerve reaches the seat, and to launch it if your join brings it to its
+  // minimum (user: "if they the final person joining and it can launch say to launch it aswell").
+  function jobGate(now, base) {
+    const j = myJob();
+    const tierOf = (x) => ((apiState && apiState.crewJobTiers) || []).find((t) => t.tier === x.tier) || {};
+    if (j && j.status === 'running') return jobPlan(now, base);
+    if (j) {
+      const min = j.minMembers || tierOf(j).minMembers;
+      const cats = (j.members || []).length;
+      return min && cats >= min ? Object.assign({}, base, { why: 'launch', spend: 0, keep: base.nerve, jobName: j.name, cats, min }) : null;
+    }
+    const best = bestJob(now);
+    if (!best || !(best.tier.nerve > 0)) return null;
+    const rate = apiState.nerveRegen > 0 ? apiState.nerveRegen : 0.2;
+    const keep = Math.min(best.tier.nerve, base.max);
+    const cats = best.job ? (best.job.members || []).length : 0;
+    const min = best.tier.minMembers || 0;
+    return Object.assign({}, base, { why: best.kind, spend: 0, keep, target: jobNm(best.tier), cats, min,
+      seats: (best.job && best.job.maxMembers) || best.tier.maxMembers || null,
+      short: base.nerve < keep ? Math.ceil((keep - base.nerve) / rate) * 60000 : 0,
+      launchAfter: best.kind === 'join' && min > 0 && cats + 1 >= min });
+  }
+  // 👉 / 🆕 / ⚠️ on Crew → Jobs (our crew only). With the 🧰 job lock on (0.55.6, user 2026-11-28: "locks on the entire
+  // crew job ... that the person is not supposed to join and only the one theyre supposed to join is open with the role
+  // advise ... also locks on the planning buttons ... and if its recruiting already no planning buttons are unlocked"):
+  // every other recruiting card gets a cover, and every Plan button but the advised one is locked (all of them when the
+  // best job is recruiting). Same Unlock for now / Turn off for good as the crimes cover.
+  function markJobPicks() {
+    const onCrew = location.pathname.replace(/\/+$/, '') === '/crew';
+    const clear = () => { document.querySelectorAll('.msx-jobpick, .msx-jobwarn').forEach((e) => e.remove()); jobLocks(new Set(), null); };
+    if (!onCrew || !inOwnCrew() || myJob()) { clear(); return; }
+    const best = bestJob();
+    if (!best) { clear(); return; }
+    const lockOn = lockState('job') === 'on';
+    const covered = new Set();
+    const lvl = apiState.playerLevel;
+    const tiers = apiState.crewJobTiers || [];
+    const rank = (n) => JOB_ORDER.indexOf(n);
+    const put = (host, cls, text, where) => {
+      let el = host.querySelector(':scope > .' + cls.split(' ')[0]);
+      if (!el) { el = document.createElement(host.tagName === 'TD' ? 'small' : 'p'); where(el); }
+      if (el.className !== cls) el.className = cls;
+      if (el.textContent !== text) el.textContent = text;
+      return el;
+    };
+    const keep = new Set();
+    const cardName = (card) => (card.querySelector('.tf-job-m > header h3')?.textContent || '').trim();
+    const recruiting = [...document.querySelectorAll('article.tf-job')].filter((c) => c.querySelector('.tf-slot.is-free'));
+    // The advised card: of the best kind, the one with the most cats.
+    const pick = best.kind !== 'join' ? null : recruiting.filter((c) => cardName(c) === best.tier.name)
+      .sort((a, b) => b.querySelectorAll('.tf-slot.is-taken').length - a.querySelectorAll('.tf-slot.is-taken').length)[0] || null;
+    const goTo = best.kind === 'join' ? `Join the ${jobNm(best.tier)} instead (👉 on its card).` : `Start a ${jobNm(best.tier)} instead (Plan a job, below): none is running or recruiting.`;
+    recruiting.forEach((card) => {
+      const t = tiers.find((x) => x.name === cardName(card));
+      if (!t) return;
+      if (card !== pick && lockOn) covered.add([card, goTo]);
+      if (!(t.level <= lvl)) return;
+      const m = card.querySelector('.tf-job-m') || card;
+      const at = (el) => { const slots = m.querySelector('.tf-slots'); if (slots) slots.before(el); else m.append(el); };
+      if (card === pick) {
+        keep.add(put(m, 'msx-jobpick', '👉 Join this job! It\'s the best crew job you can join right now.', at));
+      } else if (t.tier !== 2 && rank(t.tier) > rank(best.tier.tier)) { // Fish market skim: never (the bot asks for those to be scrapped)
+        const text = best.kind === 'join' ? `⚠️ A ${jobNm(best.tier)} is recruiting and you can join it: join that one instead.`
+          : `💡 No ${jobNm(best.tier)} is running: you could start one instead (Plan a job, below).`;
+        keep.add(put(m, 'msx-jobwarn' + (best.kind === 'join' ? '' : ' is-soft'), text, at));
+      }
+    });
+    if (best.kind === 'start') {
+      // Its row in the game's "Plan a job" table, and a line at the top of the Jobs tab.
+      const btn = [...document.querySelectorAll('table.tf-plan button')].find((b) => b.getAttribute('aria-label') === 'Plan ' + best.tier.name);
+      const cell = btn && btn.closest('tr') && btn.closest('tr').cells[1];
+      if (cell) keep.add(put(cell, 'msx-jobpick', '🆕 Start this job! None is running or recruiting.', (el) => cell.append(el)));
+      const tabs = document.querySelector('.tf-sub[aria-label="Jobs"]');
+      const kind = best.tier.oneAtATime ? 'is running or recruiting' : 'is recruiting with a free seat';
+      if (tabs) keep.add(put(tabs.parentElement, 'msx-jobpick is-top', `🆕 No ${jobNm(best.tier)} ${kind}: start one! It's the best crew job you can do right now (Plan a job, below).`, (el) => tabs.after(el)));
+    }
+    document.querySelectorAll('.msx-jobpick, .msx-jobwarn').forEach((e) => { if (!keep.has(e)) e.remove(); });
+    jobLocks(covered, lockOn ? best : null);
+  }
+  // Covers on the cards in `covered` ([card, text]), none on the rest; with `best`, the Plan buttons locked but its own
+  // (all of them when it's recruiting), and a bar over the table with the unlock buttons. Without: all taken off.
+  const lockBtns = (kind) => `<span class="msx-lockbtns"><button type="button" class="msx-lock-unlock" data-kind="${kind}" title="Turns this lock off until the 00:00 UTC reset.">Unlock for now</button>` +
+    `<button type="button" class="msx-lock-off" data-kind="${kind}" title="Opens Account → Extra Info: untick the box there to turn it off.">Turn off for good</button></span>`;
+  function jobLocks(covered, best) {
+    const want = new Map(covered);
+    document.querySelectorAll('article.msx-joblockhost').forEach((c) => {
+      if (want.has(c)) return;
+      c.classList.remove('msx-lockhost', 'msx-joblockhost');
+      c.querySelectorAll(':scope > .msx-lockcover').forEach((x) => x.remove());
+    });
+    want.forEach((text, card) => {
+      if (!card.classList.contains('msx-joblockhost')) card.classList.add('msx-lockhost', 'msx-joblockhost');
+      let cover = card.querySelector(':scope > .msx-lockcover');
+      if (!cover) {
+        cover = document.createElement('div');
+        cover.className = 'msx-lockcover msx-jobcover';
+        cover.innerHTML = '<div class="msx-lockcard"><b class="msx-lockhead">🔒 Not your best crew job</b><span class="msx-lockplan"></span>' + lockBtns('job') + '</div>';
+      }
+      if (card.lastElementChild !== cover) card.appendChild(cover);
+      const plan = cover.querySelector('.msx-lockplan');
+      if (plan.textContent !== text) plan.textContent = text;
+    });
+    const table = document.querySelector('table.tf-plan');
+    let bar = document.querySelector('.msx-planbar');
+    document.querySelectorAll('table.tf-plan button[aria-label^="Plan "]').forEach((b) => {
+      const lock = !!best && !(best.kind === 'start' && b.getAttribute('aria-label') === 'Plan ' + best.tier.name);
+      if (b.classList.contains('msx-planlocked') !== lock) b.classList.toggle('msx-planlocked', lock);
+      if (lock) setTitle(b, '🔒 Locked by the job lock: ' + (best.kind === 'join' ? `join the ${jobNm(best.tier)} first.` : `start a ${jobNm(best.tier)} instead.`));
+    });
+    if (!best || !table) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'msx-planbar';
+      bar.innerHTML = '<span class="msx-planbar-text"></span>' + lockBtns('job');
+    }
+    if (table.previousElementSibling !== bar) table.before(bar);
+    const text = best.kind === 'join' ? `🔒 Plan a job is locked: a ${jobNm(best.tier)} is recruiting, so join it first (👉 above).`
+      : `🔒 Plan a job is locked except the ${jobNm(best.tier)}: it's the best crew job you can start.`;
+    const tx = bar.querySelector('.msx-planbar-text');
+    if (tx.textContent !== text) tx.textContent = text;
   }
   const teaLine = (p) => (!p ? '' : p.tea === 'now' ? '🍵 You can drink a Catnip tea now: +10 nerve to spend.'
     : p.tea === 'later' ? `🍵 You can drink a Catnip tea at ${fmtTime(p.teaAt)} (before the reset): +10 nerve to spend then.`
       : p.tea === 'after' ? '🍵 Your next Catnip tea is after the reset.' : '🍵 No Catnip tea left today.');
+  // Unlock for now: off until the reset (on the crimes cover, the locks that cover it; on Crew → Jobs, the job lock).
+  // Turn off for good: to Account → Extra Info with that box highlighted, to untick it there (user 2026-11-28).
+  // Lock again now (Account): both back on.
   document.addEventListener('click', (e) => {
-    const b = e.target.closest && e.target.closest('.msx-lock-unlock, .msx-lock-relock');
+    const b = e.target.closest && e.target.closest('.msx-lock-unlock, .msx-lock-off, .msx-lock-relock');
     if (!b) return;
-    const l = crimeLock();
-    if (!l) return;
+    const kind = b.dataset.kind;
+    const which = kind === 'job' ? ['job'] : (() => { const l = crimeLock(Date.now(), lockCost()); return l && l.lockers.length ? l.lockers : ['job', 'chain']; })();
+    if (b.classList.contains('msx-lock-off')) {
+      GM_setValue(LOCK_FLASH_KEY, which.join(','));
+      if (currentPath() === '/account') updateAccountPanel(); else location.assign('/account#msx-lock');
+      return;
+    }
     const unlock = b.classList.contains('msx-lock-unlock');
-    GM_setValue(LOCK_UNLOCK_KEY, unlock ? l.reset : 0);
-    drawLockCovers(); updateLockLine(); updateChainPill(); updateAccountPanel();
-    // Unlock (user 2026-11-26): unlocked until this reset, then straight to the setting (change the time or turn it off).
-    if (unlock && currentPath() !== '/account') location.assign('/account#msx-lock');
+    const reset = resetAt();
+    (unlock ? which : ['job', 'chain']).forEach((k) => GM_setValue(k === 'job' ? JOB_UNLOCK_KEY : LOCK_UNLOCK_KEY, unlock ? reset : 0));
+    drawLockCovers(); updateLockLine(); updateChainPill(); updateAccountPanel(); markJobPicks();
   });
   // While locked, a click (or Enter / Space) on anything under a cover does nothing; the cover's own buttons work.
+  // Job covers and locked Plan buttons only exist while locked, so their class is enough.
   const lockBlock = (e) => {
     const t = e.target;
-    if (!t || !t.closest || !t.closest('.msx-lockhost') || t.closest('.msx-lockcover')) return;
+    if (!t || !t.closest || t.closest('.msx-lockcover')) return;
+    const jobHost = t.closest('.msx-joblockhost, .msx-planlocked');
+    if (!jobHost && !t.closest('.msx-lockhost')) return;
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
-    const l = crimeLock(Date.now(), lockCost());
-    if (!l || !l.locked) return;
+    if (!jobHost) { const l = crimeLock(Date.now(), lockCost()); if (!l || !l.locked) return; }
     e.preventDefault(); e.stopPropagation();
   };
   document.addEventListener('click', lockBlock, true);
@@ -6041,15 +6260,16 @@
     const host = !l || !l.locked ? null : page;
     // Open in the window with nerve to spare: a note on the page says how much (0.55.2).
     let note = document.querySelector('.msx-spendnote');
-    const showNote = page && l && l.window && !l.locked && !l.unlocked && l.plan;
+    const showNote = page && l && l.window && !l.locked && l.plan;
     if (!showNote) { if (note) note.remove(); }
     else {
       if (!note) { note = document.createElement('div'); note.className = 'msx-spendnote'; }
-      const text = `🔓 You can spend ${l.plan.spend} nerve before the reset and still have ${l.plan.keep}/${l.plan.max} at 00:00 UTC.`;
+      const text = l.plan.why === 'job' ? `🔓 You can spend ${l.plan.spend} nerve and still have ${l.plan.keep} to join a ${l.plan.target} when your ${l.plan.jobName} ends (${fmtTime(l.plan.until)}).`
+        : `🔓 You can spend ${l.plan.spend} nerve before the reset and still have ${l.plan.keep}/${l.plan.max} at 00:00 UTC.`;
       if (note.textContent !== text) note.textContent = text;
       if (crime ? !page.contains(note) : page.firstElementChild !== note) page.prepend(note);
     }
-    document.querySelectorAll('.msx-lockhost').forEach((h) => {
+    document.querySelectorAll('.msx-lockhost:not(.msx-joblockhost)').forEach((h) => {
       if (h === host) return;
       h.classList.remove('msx-lockhost');
       h.querySelectorAll(':scope > .msx-lockcover').forEach((c) => c.remove());
@@ -6060,38 +6280,81 @@
     if (!cover) {
       cover = document.createElement('div');
       cover.className = 'msx-lockcover';
-      cover.innerHTML = `<div class="msx-lockcard"><b>🔒 ${crime ? 'Crimes' : 'Heists'} locked: save your nerve for the reset</b>` +
+      cover.innerHTML = `<div class="msx-lockcard"><b class="msx-lockhead"></b>` +
         '<span class="msx-lockplan"></span><span class="msx-locktea"></span>' +
-        `<span>Reset in <b class="msx-lockleft"></b> (00:00 UTC, ${escHtml(fmtTime(l.reset))} your time).</span><b class="msx-lockjobs">🧰 Crew jobs are never locked: keep joining them before the chain!</b>` +
-        '<span class="msx-lockbtns"><button type="button" class="msx-lock-unlock" title="Unlocks until the reset, then opens the setting (Account → Extra Info) to change the time or turn it off.">Unlock</button></span></div>';
+        `<span class="msx-lockwhen"></span><b class="msx-lockjobs"></b><a class="msx-lockgo" href="/crew">Go to Crew → Jobs</a>` +
+        lockBtns('crime') + '</div>';
     }
     if (host.lastElementChild !== cover) host.appendChild(cover);
     const set = (sel, text) => { const el = cover.querySelector(sel); if (el && el.textContent !== text) el.textContent = text; };
-    set('.msx-lockleft', fmtClock(l.reset - Date.now()));
     const p = l.plan;
-    set('.msx-lockplan', `Nerve ${p.nerve}/${p.max}, +${p.regen} by the reset. You can spend ${p.spend} now and still have ${p.keep}/${p.max} at reset; ${crime ? 'this crime' : 'the cheapest heist'} needs ${cost}.`);
+    const job = p.why === 'job';
+    const gate = p.why === 'join' || p.why === 'start' || p.why === 'launch'; // not in a running job: jobs first
+    const what = crime ? 'Crimes' : 'Heists';
+    const go = cover.querySelector('.msx-lockgo');
+    if (go.hidden === gate) go.hidden = !gate;
+    if (gate) {
+      set('.msx-lockhead', p.why === 'join' ? `🔒 ${what} locked: join the ${p.target} first` : p.why === 'start' ? `🔒 ${what} locked: start a ${p.target} first`
+        : `🔒 ${what} locked: launch your ${p.jobName} first`);
+      const nerveTxt = `its seat costs ${p.keep} nerve and you have ${p.nerve}${p.short ? ` (enough in about ${fmtClock(p.short)})` : ''}.`;
+      set('.msx-lockplan', p.why === 'join' ? `It's the best crew job you can join: ${p.cats}${p.seats ? '/' + p.seats : ''} cats so far, ${nerveTxt}`
+        : p.why === 'start' ? `None is running or recruiting, and it's the best crew job you can do. Plan one on Crew → Jobs: ${nerveTxt}`
+          : `It has ${p.cats} cats and needs ${p.min}: press Launch on Crew → Jobs (any Planner or higher can).`);
+      set('.msx-lockwhen', p.why === 'join' && p.launchAfter ? `🚀 Your join gives it the ${p.min} cats it needs: launch it right after you join.` : '');
+      set('.msx-locktea', '');
+      set('.msx-lockjobs', '🧰 Crew jobs first, then the chain, then crimes.');
+      return;
+    }
+    set('.msx-lockhead', `🔒 ${what} locked: save your nerve for ${job ? 'your next crew job' : 'the reset'}`);
+    set('.msx-lockwhen', job ? `Your ${p.jobName} ends in ${fmtClock(p.until - Date.now())} (${fmtTime(p.until)} your time).`
+      : `Reset in ${fmtClock(l.reset - Date.now())} (00:00 UTC, ${fmtTime(l.reset)} your time).`);
+    set('.msx-lockplan', job ? `Nerve ${p.nerve}/${p.max}, +${p.regen} by the time your ${p.jobName} ends. You can spend ${p.spend} now and still have ${p.keep} to join a ${p.target}; ${crime ? 'this crime' : 'the cheapest heist'} needs ${cost}.`
+      : `Nerve ${p.nerve}/${p.max}, +${p.regen} by the reset. You can spend ${p.spend} now and still have ${p.keep}/${p.max} at reset; ${crime ? 'this crime' : 'the cheapest heist'} needs ${cost}.`);
     set('.msx-locktea', teaLine(p));
+    set('.msx-lockjobs', '🧰 Crew jobs are never locked: keep joining them before the chain!');
   }
   // The line in the sidebar crew box (top): how much nerve you can spend, once that's less than your max (0.55.3: before
   // that it would say "spend up to 240" all day); nothing once you unlocked it (user 2026-11-26). A link to the setting.
+  // 0.55.6 (user 2026-11-28: "if crew locks are on or off it should say there, and on just says on, off temp says that
+  // and off forever says that"): under it, one line per lock: On / Off until reset / Off.
+  function updateLockState(box) {
+    let st = document.querySelector('.msx-lockstate');
+    if (!box || !inOwnCrew()) { if (st) st.remove(); return; }
+    if (!st) {
+      st = document.createElement('a');
+      st.className = 'msx-lockstate';
+      st.href = '/account#msx-lock';
+      setTitle(st, 'Crew jobs first, then the chain, then crimes. Click to change the locks (Account → Extra Info).');
+    }
+    const word = { on: 'On', now: 'Off until reset', off: 'Off' };
+    const html = ['job', 'chain'].map((k) => `<span class="is-${lockState(k)}">${k === 'job' ? '🧰 Job lock' : '⛓️ Chain lock'}: <b>${word[lockState(k)]}</b></span>`).join('');
+    if (st.innerHTML !== html) st.innerHTML = html;
+    const line = box.querySelector('.msx-lockline');
+    if (line ? line.nextElementSibling !== st : box.firstElementChild !== st) { if (line) line.after(st); else box.prepend(st); }
+  }
   function updateLockLine() {
     const box = document.querySelector('.msx-chain');
     let el = document.querySelector('.msx-lockline');
     const l = box && crimeLock();
-    if (!l || l.unlocked || !l.window) { if (el) el.remove(); return; }
+    if (!l || !l.window) { if (el) el.remove(); updateLockState(box); return; }
     if (!el) {
       el = document.createElement('a');
       el.className = 'msx-lockline';
-      el.href = '/account#msx-lock';
     }
     const now = Date.now();
     const p = l.plan;
-    const text = `🔒 Save nerve · spend up to ${p.spend} · reset in ${fmtClock(l.reset - now)}`;
+    const gate = p.why === 'join' || p.why === 'start' || p.why === 'launch';
+    const href = gate ? '/crew' : '/account#msx-lock';
+    if (el.getAttribute('href') !== href) el.href = href;
+    const text = gate ? (p.why === 'join' ? `🔒 Join the ${p.target} first · crimes locked` : p.why === 'start' ? `🔒 Start a ${p.target} first · crimes locked` : `🔒 Launch your ${p.jobName} first · crimes locked`)
+      : p.why === 'job' ? `🔒 Save nerve for a ${p.target} · spend up to ${p.spend} · job ends in ${fmtClock(p.until - now)}`
+      : `🔒 Save nerve · spend up to ${p.spend} · reset in ${fmtClock(l.reset - now)}`;
     if (el.textContent !== text) el.textContent = text;
     const cls = 'msx-lockline' + (p.spend === 0 ? ' on' : '');
     if (el.className !== cls) el.className = cls;
-    setTitle(el, `Crimes and heists that cost more than this lock, so you have ${p.keep}/${p.max} nerve at the daily reset (00:00 UTC) and never go over. Crew jobs are never locked: keep joining them before the chain! ${teaLine(p)} Click to turn it off (Account → Extra Info).`);
+    setTitle(el, gate ? 'Crew jobs first, then the chain, then crimes: crimes and heists stay locked until you do this. Click to go to Crew → Jobs.' : p.why === 'job' ? `Crimes and heists that cost more than this lock, so you have ${p.keep} nerve to join a ${p.target} when your ${p.jobName} ends. Crew jobs are never locked. ${teaLine(p)} Click to change it (Account → Extra Info).` : `Crimes and heists that cost more than this lock, so you have ${p.keep}/${p.max} nerve at the daily reset (00:00 UTC) and never go over. Crew jobs are never locked: keep joining them before the chain! ${teaLine(p)} Click to turn it off (Account → Extra Info).`);
     if (box.firstElementChild !== el) box.prepend(el);
+    updateLockState(box);
   }
 
   // ─── Account page panel ───────────────────────────────────────────────────
@@ -6117,14 +6380,19 @@
       check('msx-acc-events', 'Log my Mews events (crime results, trades, training)') + '</div>' +
       '<div class="msx-acc-card"><h3>🎯 Crew jobs: best seat</h3>' +
       sub('On Crew → Jobs, a green <b class="msx-acc-ok">✔ Best for you</b> marks the open seat where your stats add the most to the odds, and every open seat shows what you would add (+N, under its Join button). Your stats never leave this browser for it.') +
+      sub('👉 <b>Join this job!</b> marks the best crew job you can join (the highest your level allows: Bank, Casino, Dockside, Armoured van, Warehouse, Corner shakedown); lower ones you could join get a ⚠️ note. If the best one isn\'t running or recruiting, 🆕 <b>Start this job!</b> marks it under Plan a job. Shown only when you\'re not in a job (the game allows one at a time). With the 🧰 Job lock on (below), the other job cards and Plan buttons are covered.') +
       sub('Each seat uses one stat: <b>DEX</b> Lookout, Lockpicker, Forger, Inside cat, Safecracker · <b>SPD</b> Getaway driver, Spotter, Second driver · <b>STR</b> Muscle, Bruiser. A tie goes to the DEX seat: most cats are short on DEX.') + '</div>' +
       // 🔒 Crime lock (0.55.0, user request 2026-11-26): our crew only (hidden for everyone else).
-      '<div class="msx-acc-card" id="msx-lock" hidden><h3>🔒 Crime lock</h3>' +
-      check('msx-acc-lock', 'Save my nerve for the daily reset') +
-      sub('Keeps you at 1 under your max nerve at 00:00 UTC, so you never go over. You can spend your nerve + what regen adds before the reset − (max − 1); a crime or heist costing more is covered. Early in the day that\'s everything; it tightens by itself as the reset gets near. The cover says how much you can spend and whether a Catnip tea is ready. <b>Unlock</b> on the cover unlocks everything until the reset and brings you here.') +
+      // 0.55.6 (user 2026-11-28): crew jobs first, then the chain, then crimes; both locks on by default.
+      '<div class="msx-acc-card" id="msx-lock" hidden><h3>🔒 Locks: crew jobs first, then the chain, then crimes</h3>' +
+      check('msx-acc-joblock', '🧰 Job lock: join the best crew job first') +
+      sub('When you\'re not in a crew job, crimes and heists lock until you join the best one you can (the highest your level allows: Bank, Casino, Dockside, Armoured van, Warehouse, Corner shakedown), or start it if none is running or recruiting. On Crew → Jobs the other job cards and Plan buttons are covered. If your join gives a job the cats it needs, or your recruiting job has them, it says to launch it. While your job runs, crimes only lock near its end, so you keep the seat\'s nerve for the next job (in a Bank, another Bank).') +
+      check('msx-acc-lock', '⛓️ Chain lock: save my nerve for the daily reset') +
+      sub('Keeps you at 1 under your max nerve at 00:00 UTC, so you never go over. You can spend your nerve + what regen adds before the reset − (max − 1); a crime or heist costing more is covered. Early in the day that\'s everything; it tightens by itself as the reset gets near. The cover says how much you can spend and whether a Catnip tea is ready.') +
       // User 2026-11-27: "emphasize you can join crew jobs prior to chain, it's important to keep them going".
       sub('🧰 <b>Crew jobs are never locked. Keep joining them right up to the reset and the chain: keeping crew jobs going is important.</b>') +
-      '<div class="msx-acc-sub" id="msx-acc-lockstate" hidden>🔓 Unlocked by you until the reset; it locks again tomorrow. <button type="button" class="msx-lock-relock">Lock again now</button></div>' + '</div>' +
+      sub('<b>Unlock for now</b> on a cover turns that lock off until the 00:00 UTC reset. <b>Turn off for good</b> brings you here: untick the box.') +
+      '<div class="msx-acc-sub" id="msx-acc-lockstate" hidden><span></span> <button type="button" class="msx-lock-relock">Turn back on now</button></div>' + '</div>' +
       '<div id="msx-acc-sharebox" hidden>' +
       '<div class="msx-acc-card"><h3 id="msx-verify">🔑 Verify</h3>' +
       '<p class="msx-acc-status" id="msx-acc-verified"></p>' +
@@ -6161,6 +6429,7 @@
     box.querySelector('#msx-acc-keydata').addEventListener('change', (e) => setKeyData(e.target.checked));
     box.querySelector('#msx-acc-events').addEventListener('change', (e) => { settings.events = e.target.checked; saveSettings(); });
     box.querySelector('#msx-acc-lock').addEventListener('change', (e) => { settings.lockOff = !e.target.checked; saveSettings(); updateAccountPanel(); schedule(); });
+    box.querySelector('#msx-acc-joblock').addEventListener('change', (e) => { settings.jobOff = !e.target.checked; saveSettings(); updateAccountPanel(); schedule(); });
     box.querySelector('#msx-acc-share').addEventListener('change', (e) => setSharing(e.target.checked));
     box.querySelector('#msx-acc-fight').addEventListener('change', (e) => { settings.fightOff = !e.target.checked; saveSettings(); noteSelfGear(); syncGear(); });
     box.querySelector('#msx-acc-stats').addEventListener('change', (e) => { settings.shareStats = e.target.checked; saveSettings(); noteSelfGear(); syncGear(); updateStatsNudge(); });
@@ -6243,8 +6512,20 @@
     const lockCard = box.querySelector('#msx-lock');
     toggle(lockCard, inOwnCrew());
     setBox('msx-acc-lock', !settings.lockOff, false);
-    const lockNow = crimeLock();
-    toggle(box.querySelector('#msx-acc-lockstate'), !!(lockNow && lockNow.unlocked));
+    setBox('msx-acc-joblock', !settings.jobOff, false);
+    const temp = ['job', 'chain'].filter((k) => lockState(k) === 'now').map((k) => (k === 'job' ? 'Job lock' : 'Chain lock'));
+    const stEl = box.querySelector('#msx-acc-lockstate');
+    toggle(stEl, temp.length > 0);
+    const stTxt = `🔓 ${temp.join(' and ')} off until the reset (00:00 UTC); ${temp.length > 1 ? 'they turn' : 'it turns'} back on then.`;
+    if (stEl.firstChild.textContent !== stTxt) stEl.firstChild.textContent = stTxt;
+    // "Turn off for good" on a cover: highlight the box(es) to untick.
+    const flash = String(GM_getValue(LOCK_FLASH_KEY, '') || '');
+    if (flash && !lockCard.hidden) {
+      GM_setValue(LOCK_FLASH_KEY, '');
+      openAccountTab(true);
+      flash.split(',').forEach((k) => { const lb = box.querySelector(k === 'job' ? '#msx-acc-joblock' : '#msx-acc-lock'); const row = lb && lb.closest('label'); if (row) { row.classList.remove('msx-acc-flash'); void row.offsetWidth; row.classList.add('msx-acc-flash'); } });
+      if (lockCard.scrollIntoView) lockCard.scrollIntoView({ block: 'center' });
+    }
     if (location.hash === '#msx-lock' && !lockCard.hidden && !lockCard.dataset.seen) { lockCard.dataset.seen = '1'; if (lockCard.scrollIntoView) lockCard.scrollIntoView({ block: 'center' }); }
     const shBox = box.querySelector('#msx-acc-sharebox');
     if (shBox.hidden === known) {
@@ -6354,6 +6635,7 @@
       ensureSuppliesNote();
       markLaunchCards();
       markBestSeats();
+      markJobPicks(); // 👉 / 🆕 / ⚠️ (0.55.6)
       ensureTradingPanel();
       logShopPricesFromApi();
       drawWhiskers();
