@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.55.6
+// @version      0.55.7
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -988,6 +988,11 @@
         color:var(--ms-bone, #e7ede1); background:rgba(0,0,0,.3); border:1px solid var(--ms-line-strong, rgba(231,237,225,.3)); }
       .msx-lockbtns button:hover { border-color:var(--ms-lime, #b4df87); }
       .msx-lockbtns a { color:var(--msx-crew); font-size:12px; }
+      .msx-locktea { display:flex; flex-direction:column; gap:4px; }
+      .msx-teapick[hidden] { display:none; }
+      .msx-teapick { color:var(--msx-crew); }
+      .msx-teapick select { width:auto; min-height:0; padding:1px 4px; margin:0 2px; font:inherit; font-weight:700; color:var(--ms-bone, #e7ede1);
+        background:rgba(0,0,0,.3); border:1px solid var(--ms-line-strong, rgba(231,237,225,.3)); border-radius:5px; }
       .msx-rail > .msx-ticker.msx-verifyrow { display:block; }
       #msx-account .msx-acc-sub ul { margin:2px 0 6px; padding-left:18px; }
       #msx-account .msx-acc-sub li { margin:1px 0; }
@@ -6004,7 +6009,7 @@
     const lastUse = (GM_getValue(LAST_USE_KEY, {}) || {}).catnip;
     const ready = Math.max((apiState.cooldowns || {}).catnip || 0, Number.isFinite(lastUse) ? lastUse + USE_COOLDOWN_MS : 0);
     const teaAt = used < cap ? Math.max(now, ready) : null;
-    return { nerve, max, keep, regen, spend, reset, tea: teaAt == null ? 'none' : teaAt <= now ? 'now' : teaAt < reset ? 'later' : 'after', teaAt };
+    return { nerve, max, keep, regen, spend, reset, teaLeft: Math.max(0, cap - used), tea: teaAt == null ? 'none' : teaAt <= now ? 'now' : teaAt < reset ? 'later' : 'after', teaAt };
   }
   // The cheapest nerve cost on this page: a crime's nerve buttons, or the heists on offer. 1 when unknown.
   function lockCost() {
@@ -6177,8 +6182,21 @@
   }
   // Covers on the cards in `covered` ([card, text]), none on the rest; with `best`, the Plan buttons locked but its own
   // (all of them when it's recruiting), and a bar over the table with the unlock buttons. Without: all taken off.
-  const lockBtns = (kind) => `<span class="msx-lockbtns"><button type="button" class="msx-lock-unlock" data-kind="${kind}" title="Turns this lock off until the 00:00 UTC reset.">Unlock for now</button>` +
+  // 0.55.7 (user 2026-11-30): crimes/heists cover = "Unlock this page" (this page only, locked again once you go to
+  // another page or reload; nothing saved). Job covers: no unlock at all ("i dont want people doing jobs they shouldnt
+  // be doing"), only Turn off for good.
+  const lockBtns = (kind) => '<span class="msx-lockbtns">' + (kind === 'crime' ? '<button type="button" class="msx-lock-page" title="Opens this page only. The lock is back when you go to another page or reload.">Unlock this page</button>' : '') +
     `<button type="button" class="msx-lock-off" data-kind="${kind}" title="Opens Account → Extra Info: untick the box there to turn it off.">Turn off for good</button></span>`;
+  let pageOpen = null; // the path "Unlock this page" was pressed on (memory only)
+  const pageUnlocked = () => {
+    if (pageOpen && pageOpen !== currentPath()) pageOpen = null;
+    return !!pageOpen;
+  };
+  // 🍵 Teas you could still drink before `until` (the reset, or your job's end): any left today, 1 an hour from when
+  // the cooldown lets you. The picker on the cover (0.55.7, user: "you can change the number of teas to whatever number
+  // you like that is within how many you can actually take") only changes the sum shown, never the lock.
+  let teaPick = null; // null = all of them
+  const teasBefore = (p, until) => (p.teaAt == null || p.teaAt >= until ? 0 : Math.min(p.teaLeft, Math.floor((until - p.teaAt - 1) / USE_COOLDOWN_MS) + 1));
   function jobLocks(covered, best) {
     const want = new Map(covered);
     document.querySelectorAll('article.msx-joblockhost').forEach((c) => {
@@ -6220,10 +6238,20 @@
   const teaLine = (p) => (!p ? '' : p.tea === 'now' ? '🍵 You can drink a Catnip tea now: +10 nerve to spend.'
     : p.tea === 'later' ? `🍵 You can drink a Catnip tea at ${fmtTime(p.teaAt)} (before the reset): +10 nerve to spend then.`
       : p.tea === 'after' ? '🍵 Your next Catnip tea is after the reset.' : '🍵 No Catnip tea left today.');
-  // Unlock for now: off until the reset (on the crimes cover, the locks that cover it; on Crew → Jobs, the job lock).
-  // Turn off for good: to Account → Extra Info with that box highlighted, to untick it there (user 2026-11-28).
-  // Lock again now (Account): both back on.
+  // Unlock this page: this page only (0.55.7). Turn off for good: to Account → Extra Info with that box highlighted, to
+  // untick it there (user 2026-11-28). Turn back on now (Account): both back on (an "Unlock for now" from before 0.55.7
+  // lasts until its reset).
+  document.addEventListener('change', (e) => {
+    if (!e.target.matches || !e.target.matches('.msx-teapick select')) return;
+    teaPick = Number(e.target.value);
+    drawLockCovers();
+  });
   document.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('.msx-lock-page')) {
+      pageOpen = currentPath();
+      drawLockCovers();
+      return;
+    }
     const b = e.target.closest && e.target.closest('.msx-lock-unlock, .msx-lock-off, .msx-lock-relock');
     if (!b) return;
     const kind = b.dataset.kind;
@@ -6246,25 +6274,30 @@
     const jobHost = t.closest('.msx-joblockhost, .msx-planlocked');
     if (!jobHost && !t.closest('.msx-lockhost')) return;
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
-    if (!jobHost) { const l = crimeLock(Date.now(), lockCost()); if (!l || !l.locked) return; }
+    if (!jobHost) { const l = crimeLock(Date.now(), lockCost()); if (!l || !l.locked || pageUnlocked()) return; }
     e.preventDefault(); e.stopPropagation();
   };
   document.addEventListener('click', lockBlock, true);
   document.addEventListener('keydown', lockBlock, true);
   // The cover: over a crime's dock (its nerve buttons) or the whole Heists page. Redrawn each second.
   function drawLockCovers() {
+    pageUnlocked(); // forgets "Unlock this page" as soon as you're on another page
     const cost = lockCost();
     const l = crimeLock(Date.now(), cost);
     const crime = !!crimePageId();
     const page = crime ? document.querySelector('.cs-dock') : currentPath() === '/heists' ? (document.querySelector('.main-content') || document.querySelector('main')) : null;
-    const host = !l || !l.locked ? null : page;
+    const host = !l || !l.locked || pageUnlocked() ? null : page;
     // Open in the window with nerve to spare: a note on the page says how much (0.55.2).
     let note = document.querySelector('.msx-spendnote');
-    const showNote = page && l && l.window && !l.locked && l.plan;
+    const opened = page && l && l.locked && pageUnlocked();
+    const showNote = page && l && l.window && (!l.locked || opened) && l.plan;
     if (!showNote) { if (note) note.remove(); }
     else {
       if (!note) { note = document.createElement('div'); note.className = 'msx-spendnote'; }
-      const text = l.plan.why === 'job' ? `🔓 You can spend ${l.plan.spend} nerve and still have ${l.plan.keep} to join a ${l.plan.target} when your ${l.plan.jobName} ends (${fmtTime(l.plan.until)}).`
+      const gateWhy = { join: `join the ${l.plan.target}`, start: `start a ${l.plan.target}`, launch: `launch your ${l.plan.jobName}` }[l.plan.why];
+      const text = opened ? (gateWhy ? `🔓 Unlocked on this page only: you were meant to ${gateWhy} first. It locks again when you leave this page.`
+        : `🔓 Unlocked on this page only: you can spend ${l.plan.spend} nerve and still have ${l.plan.keep} ${l.plan.why === 'job' ? `to join a ${l.plan.target}` : 'at the reset'}; more than that comes out of it. It locks again when you leave this page.`)
+        : l.plan.why === 'job' ? `🔓 You can spend ${l.plan.spend} nerve and still have ${l.plan.keep} to join a ${l.plan.target} when your ${l.plan.jobName} ends (${fmtTime(l.plan.until)}).`
         : `🔓 You can spend ${l.plan.spend} nerve before the reset and still have ${l.plan.keep}/${l.plan.max} at 00:00 UTC.`;
       if (note.textContent !== text) note.textContent = text;
       if (crime ? !page.contains(note) : page.firstElementChild !== note) page.prepend(note);
@@ -6281,7 +6314,8 @@
       cover = document.createElement('div');
       cover.className = 'msx-lockcover';
       cover.innerHTML = `<div class="msx-lockcard"><b class="msx-lockhead"></b>` +
-        '<span class="msx-lockplan"></span><span class="msx-locktea"></span>' +
+        '<span class="msx-lockplan"></span><span class="msx-locktea"><span class="msx-teatxt"></span>' +
+        '<label class="msx-teapick" hidden>🍵 If I drink <select></select> <span class="msx-teasum"></span></label></span>' +
         `<span class="msx-lockwhen"></span><b class="msx-lockjobs"></b><a class="msx-lockgo" href="/crew">Go to Crew → Jobs</a>` +
         lockBtns('crime') + '</div>';
     }
@@ -6301,7 +6335,7 @@
         : p.why === 'start' ? `None is running or recruiting, and it's the best crew job you can do. Plan one on Crew → Jobs: ${nerveTxt}`
           : `It has ${p.cats} cats and needs ${p.min}: press Launch on Crew → Jobs (any Planner or higher can).`);
       set('.msx-lockwhen', p.why === 'join' && p.launchAfter ? `🚀 Your join gives it the ${p.min} cats it needs: launch it right after you join.` : '');
-      set('.msx-locktea', '');
+      drawTea(cover, null);
       set('.msx-lockjobs', '🧰 Crew jobs first, then the chain, then crimes.');
       return;
     }
@@ -6310,8 +6344,31 @@
       : `Reset in ${fmtClock(l.reset - Date.now())} (00:00 UTC, ${fmtTime(l.reset)} your time).`);
     set('.msx-lockplan', job ? `Nerve ${p.nerve}/${p.max}, +${p.regen} by the time your ${p.jobName} ends. You can spend ${p.spend} now and still have ${p.keep} to join a ${p.target}; ${crime ? 'this crime' : 'the cheapest heist'} needs ${cost}.`
       : `Nerve ${p.nerve}/${p.max}, +${p.regen} by the reset. You can spend ${p.spend} now and still have ${p.keep}/${p.max} at reset; ${crime ? 'this crime' : 'the cheapest heist'} needs ${cost}.`);
-    set('.msx-locktea', teaLine(p));
+    drawTea(cover, p, job ? p.until : l.reset, cost, crime);
     set('.msx-lockjobs', '🧰 Crew jobs are never locked: keep joining them before the chain!');
+  }
+  // 🍵 on the cover (0.55.7, user 2026-11-30: "a message saying can use x nerve if take the rest of your tea? showing
+  // how many u can take"): how many teas you can still drink before the reset / your job's end, and a picker (0 up to
+  // that) for how many you'll drink: each adds 10 to what you can spend. Shown only; the lock opens once you drink them.
+  function drawTea(cover, p, until, cost, crime) {
+    const txt = cover.querySelector('.msx-teatxt');
+    const pick = cover.querySelector('.msx-teapick');
+    const n = p ? teasBefore(p, until) : 0;
+    const when = p && p.why === 'job' ? 'before your job ends' : 'before the reset';
+    const head = !p ? '' : n ? `🍵 You can drink ${n} more Catnip tea${n === 1 ? '' : 's'} ${when} (+10 nerve each, 1 an hour${p.tea === 'now' ? ', one now' : `, next at ${fmtTime(p.teaAt)}`}).`
+      : p.tea === 'none' ? '🍵 No Catnip tea left today.' : `🍵 No Catnip tea ${when} (your next one is at ${fmtTime(p.teaAt)}).`;
+    if (txt.textContent !== head) txt.textContent = head;
+    if (pick.hidden === !n) pick.hidden = !n;
+    if (!n) return;
+    const sel = pick.querySelector('select');
+    if (sel.options.length !== n + 1) sel.innerHTML = Array.from({ length: n + 1 }, (_, k) => `<option value="${k}">${k}</option>`).join('');
+    const k = Math.min(n, teaPick == null ? n : teaPick);
+    if (sel.value !== String(k)) sel.value = String(k);
+    const can = p.spend + 10 * k;
+    const sum = `tea${k === 1 ? '' : 's'}: you can spend ${can} nerve now and still have ${p.keep}${p.why === 'job' ? ` to join a ${p.target}` : ' at the reset'}` +
+      (k ? ` (${can >= cost ? 'enough for' : 'not enough for'} ${crime ? 'this crime' : 'the cheapest heist'}; it unlocks once you drink them).` : '.');
+    const s = pick.querySelector('.msx-teasum');
+    if (s.textContent !== sum) s.textContent = sum;
   }
   // The line in the sidebar crew box (top): how much nerve you can spend, once that's less than your max (0.55.3: before
   // that it would say "spend up to 240" all day); nothing once you unlocked it (user 2026-11-26). A link to the setting.
@@ -6388,10 +6445,10 @@
       check('msx-acc-joblock', '🧰 Job lock: join the best crew job first') +
       sub('When you\'re not in a crew job, crimes and heists lock until you join the best one you can (the highest your level allows: Bank, Casino, Dockside, Armoured van, Warehouse, Corner shakedown), or start it if none is running or recruiting. On Crew → Jobs the other job cards and Plan buttons are covered. If your join gives a job the cats it needs, or your recruiting job has them, it says to launch it. While your job runs, crimes only lock near its end, so you keep the seat\'s nerve for the next job (in a Bank, another Bank).') +
       check('msx-acc-lock', '⛓️ Chain lock: save my nerve for the daily reset') +
-      sub('Keeps you at 1 under your max nerve at 00:00 UTC, so you never go over. You can spend your nerve + what regen adds before the reset − (max − 1); a crime or heist costing more is covered. Early in the day that\'s everything; it tightens by itself as the reset gets near. The cover says how much you can spend and whether a Catnip tea is ready.') +
+      sub('Keeps you at 1 under your max nerve at 00:00 UTC, so you never go over. You can spend your nerve + what regen adds before the reset − (max − 1); a crime or heist costing more is covered. Early in the day that\'s everything; it tightens by itself as the reset gets near. The cover says how much you can spend, and how many Catnip teas you can still drink before the reset: pick how many you\'ll drink to see what you could spend then.') +
       // User 2026-11-27: "emphasize you can join crew jobs prior to chain, it's important to keep them going".
       sub('🧰 <b>Crew jobs are never locked. Keep joining them right up to the reset and the chain: keeping crew jobs going is important.</b>') +
-      sub('<b>Unlock for now</b> on a cover turns that lock off until the 00:00 UTC reset. <b>Turn off for good</b> brings you here: untick the box.') +
+      sub('<b>Unlock this page</b> on a crime or heist cover opens that page only: it locks again when you go to another page. Covers on Crew → Jobs can\'t be unlocked. <b>Turn off for good</b> brings you here: untick the box.') +
       '<div class="msx-acc-sub" id="msx-acc-lockstate" hidden><span></span> <button type="button" class="msx-lock-relock">Turn back on now</button></div>' + '</div>' +
       '<div id="msx-acc-sharebox" hidden>' +
       '<div class="msx-acc-card"><h3 id="msx-verify">🔑 Verify</h3>' +
