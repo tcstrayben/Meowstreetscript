@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.1
+// @version      0.56.2
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1048,6 +1048,15 @@
       .msx-ticker.stale { border-color:var(--ms-red, #eb6561); color:var(--ms-red, #eb6561); }
       .msx-ticker.stale .ms-icon { color:var(--ms-red, #eb6561); }
       .msx-rail { display:flex; flex-direction:column; background:rgba(0,0,0,.28); }
+      /* 📱 Phone layout (0.56.2): the game hides its sidebar vitals and turns the sidebar into a top bar, so the box
+         goes under the game's own vitals strip instead, full width, two columns where they fit, and can be folded. */
+      .msx-rail.msx-rail-phone { flex-direction:row; flex-wrap:wrap; margin:8px 12px !important; border:1px solid var(--ms-line, rgba(231,237,225,.15)) !important; border-radius:10px !important; background:rgba(0,0,0,.28) !important; overflow:hidden; }
+      .msx-rail.msx-rail-phone > .msx-ticker { flex:1 1 180px; min-width:0; box-sizing:border-box; border-top:1px solid var(--ms-line, rgba(231,237,225,.15)); }
+      .msx-rail.msx-rail-phone > .msx-ticker.msx-chain, .msx-rail.msx-rail-phone > .msx-ticker.msx-verifyrow { flex-basis:100%; }
+      .msx-railhead { display:none; }
+      .msx-rail.msx-rail-phone > .msx-railhead { display:flex; flex:1 1 100%; align-items:center; justify-content:space-between; gap:8px; padding:7px 12px; background:transparent; border:0; color:var(--ms-bone, #e7ede1); font:inherit; font-size:13px; font-weight:600; cursor:pointer; text-align:left; }
+      .msx-railhead .msx-railfold { color:var(--ms-smoke, #8d9289); font-weight:400; font-size:12px; }
+      .msx-rail.msx-rail-phone.msx-rail-folded > :not(.msx-railhead) { display:none !important; }
       .msx-rail > .msx-ticker { margin:0; border:0; border-radius:0; background:transparent; padding:6px 10px; }
       .msx-rail > .msx-ticker + .msx-ticker { border-top:1px solid var(--msx-rail-line, var(--ms-line, rgba(231,237,225,.15))); }
       .msx-rail > .msx-ticker.soon { color:var(--ms-gold, #e9c46a); }
@@ -1398,7 +1407,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.1';
+  const SCRIPT_VERSION = '0.56.2';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -4483,19 +4492,43 @@
   // The box copies the vitals box's own background, border and corners at run time (its exact style is the game's).
   const RAIL_ORDER = ['.msx-ticker:not(.msx-chain):not(.msx-verifyrow):not(.msx-companion):not(.msx-consumable):not(.msx-heist):not(.msx-pvp):not(.msx-bank):not(.msx-cafe):not(.msx-pier)',
     '.msx-consumable', '.msx-companion', '.msx-cafe', '.msx-pier', '.msx-chain', '.msx-heist', '.msx-pvp', '.msx-bank'];
+  const RAIL_FOLD_KEY = 'ms_rail_folded_v1'; // 📱 the phone layout's box folded (0.56.2)
   function arrangeRail() {
     const vitals = document.querySelector('.sidebar .rail-vitals');
     if (!vitals || !vitals.parentNode) return;
     let rail = document.querySelector('.msx-rail');
     if (!rail) { rail = document.createElement('div'); rail.className = 'msx-rail'; }
-    if (vitals.nextElementSibling !== rail) vitals.after(rail);
+    // 📱 Phone layout (0.56.2, user report 2026-12-03: the boxes stretched the top bar on phones / MeowWatch): below
+    // the game's phone width its sidebar is a top bar and the sidebar vitals are hidden; the vitals sit in
+    // `.workspace .vstrip` instead (dev-tools outline, Pixel 7 412 px). The box goes right under that strip, full
+    // width, with a 🐾 bar to fold it (user: "always show it unless you close it"; remembered per browser).
+    const strip = document.querySelector('.workspace .vstrip');
+    const phone = !!strip && getComputedStyle(vitals).display === 'none';
+    const home = phone ? strip : vitals;
+    if (home.nextElementSibling !== rail) home.after(rail);
+    rail.classList.toggle('msx-rail-phone', phone);
+    // The 🐾 bar only exists in the phone layout (the desktop box stays exactly as it was).
+    let head = rail.querySelector(':scope > .msx-railhead');
+    if (!phone && head) { head.remove(); head = null; }
+    if (phone && !head) {
+      head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'msx-railhead';
+      head.addEventListener('click', () => { GM_setValue(RAIL_FOLD_KEY, !GM_getValue(RAIL_FOLD_KEY, false)); arrangeRail(); });
+    }
+    if (head && rail.firstElementChild !== head) rail.prepend(head);
+    const folded = phone && !!GM_getValue(RAIL_FOLD_KEY, false);
+    rail.classList.toggle('msx-rail-folded', folded);
+    const headHtml = `<span>🐾 Extra Info</span><span class="msx-railfold">${folded ? 'show ▾' : 'hide ▴'}</span>`;
+    if (head && head.innerHTML !== headHtml) head.innerHTML = headHtml;
     RAIL_ORDER.forEach((sel, i) => {
-      const el = [...document.querySelectorAll('.sidebar ' + sel)].find((x) => !x.closest('.msx-rail') || x.parentElement === rail);
+      // The boxes are built in the sidebar, then moved here (in the phone layout "here" is outside the sidebar).
+      const el = [...document.querySelectorAll(sel)].find((x) => (x.closest('.sidebar') && !x.closest('.msx-rail')) || x.parentElement === rail);
       if (!el) return;
       const kids = [...rail.children];
-      // keep the listed order: put it after the last box that comes before it in RAIL_ORDER
+      // keep the listed order: put it after the last box that comes before it in RAIL_ORDER (the 🐾 bar stays first)
       const before = kids.filter((k) => RAIL_ORDER.slice(0, i).some((s2) => k.matches(s2)));
-      const want = before.length ? before[before.length - 1].nextElementSibling : rail.firstElementChild;
+      const want = before.length ? before[before.length - 1].nextElementSibling : head ? head.nextElementSibling : rail.firstElementChild;
       if (el !== want) rail.insertBefore(el, want);
     });
     // Join it to the vitals box: same look, no gap, square corners where they meet.
@@ -4539,6 +4572,9 @@
     const text = `${have.toLocaleString('en-US')} / ${need.toLocaleString('en-US')} XP · ${Math.max(0, need - have).toLocaleString('en-US')} to go`;
     if (!el) { el = document.createElement('div'); el.className = 'msx-xpline'; }
     if (line.nextElementSibling !== el) line.after(el);
+    // 📱 The phone layout hides the game's XP line in its top bar (0.56.2): ours hides with it (it was squeezed to 0 px wide).
+    const hide = getComputedStyle(line).display === 'none';
+    if (el.style.display !== (hide ? 'none' : '')) el.style.display = hide ? 'none' : '';
     if (el.textContent !== text) el.textContent = text;
     setTitle(el, m[3] ? `XP to level ${m[3]} (from the game's own XP bar)` : 'XP to the next level (from the game\'s own XP bar)');
   }
