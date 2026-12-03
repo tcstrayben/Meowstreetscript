@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.55.8
+// @version      0.55.9
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -16,10 +16,50 @@
 // @grant        GM_xmlhttpRequest
 // @connect      168.138.79.225
 // @connect      meowstreets.com
+// @run-at       document-start
 // ==/UserScript==
 
 (function () {
   'use strict';
+
+  // ─── Listening from the very start (0.55.9) ───────────────────────────────
+  // Since game build 20261203T022439Z only the page's FIRST /api/state after a load is whole; every later reply leaves
+  // out what didn't change. That first one comes before a page has finished loading, so the script now starts at
+  // document-start: this listener goes in first and holds the game's replies, and the rest of the script runs once the
+  // page is ready (as before) and is handed what was held. Same rule as always: it only reads the page's own replies.
+  const msxPageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const MSX_WANTED = /^\/api\/(state|action|mews|merits|players|stocks\/chart|crew|crew\/contracts|crew\/attacks|crew\/attack|crew\/chains|crew\/supplies|heists\/history|pier(\/.*)?|fight\/[\w-]+)$/;
+  const msxPathOf = (url) => { try { return new URL(url, location.href).pathname; } catch (e) { return ''; } };
+  let msxDeliver = null; // set once the script is ready
+  let msxHandle = null; // what msxDeliver becomes (set by installApiWatch)
+  const msxHeld = [];
+  const msxTake = (url, json) => { if (msxDeliver) msxDeliver(url, json); else if (msxHeld.length < 100) msxHeld.push([url, json]); };
+  (function listen() {
+    const realFetch = msxPageWin.fetch;
+    if (typeof realFetch === 'function') {
+      msxPageWin.fetch = function (...args) {
+        const p = realFetch.apply(this, args);
+        p.then((res) => {
+          try { if (res && res.url && MSX_WANTED.test(msxPathOf(res.url))) res.clone().json().then((j) => msxTake(res.url, j)).catch(() => {}); } catch (e) { /* ignore */ }
+        }).catch(() => {});
+        return p;
+      };
+    }
+    const RealXHR = msxPageWin.XMLHttpRequest;
+    if (RealXHR) {
+      const openOrig = RealXHR.prototype.open;
+      RealXHR.prototype.open = function (method, url, ...rest) { this.__msxUrl = url; return openOrig.call(this, method, url, ...rest); };
+      const sendOrig = RealXHR.prototype.send;
+      RealXHR.prototype.send = function (...args) {
+        this.addEventListener('loadend', () => {
+          try { if (this.__msxUrl && MSX_WANTED.test(msxPathOf(this.__msxUrl)) && this.responseText) msxTake(this.__msxUrl, JSON.parse(this.responseText)); } catch (e) { /* ignore */ }
+        });
+        return sendOrig.apply(this, args);
+      };
+    }
+  })();
+
+  const msxMain = function () {
 
   // The game's clock, not the computer's (0.51.1, user report 2026-11-16: tuna/catnip said "ready" while the game still
   // had the cooldown; that PC's clock was 1 hour fast: the game's `serverTime` 04:53:25 vs the PC's 05:53:20). Every
@@ -72,7 +112,7 @@
   // are ever kept, in memory for this page view only, never saved to storage or exported: the raw response also
   // carries the account email and other players' data, which this project must never touch. See
   // api-data-reference.md for the full shape of what the response contains.
-  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  // (the page's own window is msxPageWin, set at the top for the document-start listener)
   let apiState = null; // { at, crimes: {key: {...}}, meritLines: {name: {...}}, merits, crew, chain } | null
   let tradingRefreshAt = 0; // when the soonest hourly store price on the Trading panel goes out of date
 
@@ -522,9 +562,14 @@
       // posts. An item counts as discounted when its reference price x marketRate gives the game's price (tools and
       // weapons are not discounted). Undo: the smallest whole price that rounds to the game's figure.
       const rate = raw.modifiers && Number.isFinite(raw.modifiers.marketRate) && raw.modifiers.marketRate > 0 && raw.modifiers.marketRate < 1 ? raw.modifiers.marketRate : 1;
+      // 0.55.9 (user report 2026-12-03: a catnip alert at $408 while the store said $480): without the game's
+      // `modifiers` (left out of partial replies since that day's build) your discount isn't known, so no normal price
+      // is worked out for the hourly items (nothing sent, nothing shown as normal) rather than taking yours as normal.
+      const rateKnown = !!(raw.modifiers && Number.isFinite(raw.modifiers.marketRate));
       const undo = (v) => (Number.isFinite(v) ? Math.ceil((v - 0.5) / rate - 1e-9) : null);
       const normal = (it) => {
         const range = Array.isArray(it.priceRange) && it.priceRange.length === 2 ? it.priceRange : null;
+        if (range && !rateKnown) return { range, disc: false, sure: false, base: null, baseMin: null, baseMax: null };
         const ref = Number.isFinite(it.reference_price) ? it.reference_price : null;
         const disc = rate < 1 && ref != null && (range ? Math.abs((range[0] + range[1]) / 2 - ref * rate) <= 1 : it.price !== ref && Math.round(ref * rate) === it.price);
         const base = disc ? (range ? undo(it.price) : ref) : it.price;
@@ -586,6 +631,58 @@
       }
       return out;
     } catch (e) { return null; }
+  }
+
+  // ─── The game's partial state replies (0.55.9, game build 20261203T022439Z, user report 2026-12-03: "info loading and
+  // disappearing and some info being in the wrong spot") ───
+  // Since that build /api/state only sends the sections that changed. Each reply has `_h` = { section: hash } for all
+  // ~72 sections ("crimes", "crew", "street.districts", "street.crimes.3", …) and leaves out every section the game's
+  // own page already holds; an unchanged crime is a null in `street.crimes`. /api/action replies are still whole (no
+  // `_h`). The game fills the gaps from its own copy, so the script keeps one too: a whole reply replaces it, a partial
+  // one is filled in from it before anything reads it. A section whose hash we know and that differs from the game's is
+  // left out rather than shown stale. Kept between page loads (saved at most every 15 s, and on leaving the page) so a
+  // fresh load isn't empty until the first action. Only replies the page already gets; nothing is asked for.
+  const STATE_CACHE_KEY = 'ms_state_cache_v1'; // { raw: merged state, hashes: { section: hash } }
+  let stateCache; // undefined = not loaded yet, null = none
+  let stateSaveTimer = 0;
+  function loadStateCache() {
+    if (stateCache === undefined) {
+      try { const c = GM_getValue(STATE_CACHE_KEY, null); stateCache = c && c.raw && typeof c.raw === 'object' ? { raw: c.raw, hashes: c.hashes || {} } : null; } catch (e) { stateCache = null; }
+    }
+    return stateCache;
+  }
+  function saveStateCache() { if (stateSaveTimer) { clearTimeout(stateSaveTimer); stateSaveTimer = 0; } try { GM_setValue(STATE_CACHE_KEY, stateCache); } catch (e) { /* ignore */ } }
+  function saveStateCacheSoon() { if (!stateSaveTimer) stateSaveTimer = setTimeout(saveStateCache, 15000); }
+  try { window.addEventListener('pagehide', () => { if (stateSaveTimer) saveStateCache(); }); } catch (e) { /* ignore */ }
+  const pathGet = (o, parts) => parts.reduce((x, p) => (x == null ? undefined : x[p]), o);
+  function mergeState(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const h = raw._h && typeof raw._h === 'object' ? raw._h : null;
+    if (!h) { // a whole reply (an action), or something else (an error): only a whole state replaces the copy
+      if (raw.player && Array.isArray(raw.crimes)) { stateCache = { raw, hashes: {} }; saveStateCacheSoon(); }
+      return raw;
+    }
+    const c = loadStateCache();
+    const hashes = {};
+    Object.entries(h).forEach(([key, hash]) => {
+      const parts = key.split('.');
+      if (pathGet(raw, parts) != null) { hashes[key] = hash; return; } // sent this time
+      if (!c) return;
+      const known = c.hashes[key];
+      if (known != null && known !== hash) return; // the game has a newer one than ours: leave it out
+      const old = pathGet(c.raw, parts);
+      if (old === undefined) return;
+      let o = raw;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (o[parts[i]] == null || typeof o[parts[i]] !== 'object') o[parts[i]] = /^\d+$/.test(parts[i + 1]) ? [] : {};
+        o = o[parts[i]];
+      }
+      o[parts[parts.length - 1]] = old;
+      hashes[key] = hash; // the game left it out, so its copy (the one ours came from) is still current
+    });
+    stateCache = { raw, hashes };
+    saveStateCacheSoon();
+    return raw;
   }
 
   function onApiStateResponse(json) {
@@ -659,7 +756,7 @@
     // /api/stocks/chart (0.32.0) is the stock page's own price chart, used for the market trend line.
     // /api/crew/contracts (0.34.0) is the Crew > Contracts tab's own reply: what each crew contract counts.
     // /api/crew/attacks (0.35.0) is the Crew > Crew attacks log: mugs by the crew, for the 💰 muggable mark.
-    const HANDLERS = { '/api/state': onApiStateResponse, '/api/action': onActionResponse, '/api/mews': onMewsResponse, '/api/merits': onMeritsResponse, '/api/players': onPlayersResponse, '/api/stocks/chart': onStockChartResponse, '/api/crew': onCrewResponse, '/api/crew/contracts': onCrewContractsResponse, '/api/crew/attacks': onCrewAttacksResponse, '/api/crew/attack': onCrewAttackResponse, '/api/pier': onPierResponse, '/api/crew/chains': onChainHistoryResponse, '/api/heists/history': onHeistHistoryResponse };
+    const HANDLERS = { '/api/state': (j) => onApiStateResponse(mergeState(j)), '/api/action': (j) => onActionResponse(mergeState(j)), '/api/mews': onMewsResponse, '/api/merits': onMeritsResponse, '/api/players': onPlayersResponse, '/api/stocks/chart': onStockChartResponse, '/api/crew': onCrewResponse, '/api/crew/contracts': onCrewContractsResponse, '/api/crew/attacks': onCrewAttacksResponse, '/api/crew/attack': onCrewAttackResponse, '/api/pier': onPierResponse, '/api/crew/chains': onChainHistoryResponse, '/api/heists/history': onHeistHistoryResponse };
     // /api/crew/chains and /api/heists/history (0.49.5): the Crew page's chain history and the Heists page's history,
     // for the crew bot's ⛓️ chain report and ✅ heist results (crew sharing only).
     // /api/fight/<code> (0.42.0) is a fight page's own reply: both cats' gear, for the ⚔️ record. /api/pier and anything
@@ -668,28 +765,9 @@
     // Supplies on the treasury desk; it needs the address too (an older page asks with ?before=).
     const handlerForPath = (path) => HANDLERS[path] || (/^\/api\/fight\/[\w-]+$/.test(path) ? onFightResponse : /^\/api\/pier\//.test(path) ? onPierResponse : null);
     const handlerFor = (url) => { const path = pathOf(url); return path === '/api/crew/supplies' ? (j) => onSuppliesResponse(j, url) : handlerForPath(path); };
-    const realFetch = pageWin.fetch;
-    if (typeof realFetch === 'function') {
-      pageWin.fetch = function (...args) {
-        const p = realFetch.apply(this, args);
-        p.then((res) => {
-          try { const h = res && res.url && handlerFor(res.url); if (h) res.clone().json().then(h).catch(() => {}); } catch (e) { /* ignore */ }
-        }).catch(() => {});
-        return p;
-      };
-    }
-    const RealXHR = pageWin.XMLHttpRequest;
-    if (RealXHR) {
-      const openOrig = RealXHR.prototype.open;
-      RealXHR.prototype.open = function (method, url, ...rest) { this.__msxUrl = url; return openOrig.call(this, method, url, ...rest); };
-      const sendOrig = RealXHR.prototype.send;
-      RealXHR.prototype.send = function (...args) {
-        this.addEventListener('loadend', () => {
-          try { const h = this.__msxUrl && handlerFor(this.__msxUrl); if (h && this.responseText) h(JSON.parse(this.responseText)); } catch (e) { /* ignore */ }
-        });
-        return sendOrig.apply(this, args);
-      };
-    }
+    // The listener at the top (document-start) holds every reply until the whole script is set up (the end of
+    // msxMain): then the held ones are handed over and the rest are taken as they come.
+    msxHandle = (url, json) => { try { const h = handlerFor(url); if (h) h(json); } catch (e) { /* ignore */ } };
   }
   installApiWatch();
 
@@ -1299,6 +1377,9 @@
   // Scripts that haven't verified keep sharing until VERIFY_GRACE_UNTIL (2 days after the 0.50.0 server update).
   const SHARE_CODE_KEY = 'ms_share_code_v1'; // { cat, name, code, at }
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
+  // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
+  // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
+  const SCRIPT_VERSION = '0.55.9';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1311,6 +1392,8 @@
   function botJson(r) {
     let j = null;
     try { j = JSON.parse(r.responseText); } catch (e) { return null; }
+    // ⬆️ The bot refuses this version (0.55.9+): its message (with the update link) goes where verify messages show.
+    if (j && j.update === true && typeof j.error === 'string' && !(verifyState && verifyState.text === j.error)) { verifyState = { ok: false, text: j.error }; schedule(); }
     if (j && j.verify === true && GM_getValue(SHARE_CODE_KEY, null)) {
       GM_setValue(SHARE_CODE_KEY, null);
       verifyState = { ok: false, text: 'The MeowStreets Info server no longer knows this browser: verify again.' };
@@ -1327,7 +1410,7 @@
   // No crew: { name: null, id: null } (the server checks the cat id alone). tok: the code from verifying.
   const shareCrewRef = () => {
     const c = shareCode();
-    return { name: (apiState.crew && apiState.crew.name) || null, id: (apiState.crew && apiState.crew.id) || null, cat: apiState.myId || null, ...(c ? { tok: c.code } : {}) };
+    return { name: (apiState.crew && apiState.crew.name) || null, id: (apiState.crew && apiState.crew.id) || null, cat: apiState.myId || null, sv: SCRIPT_VERSION, ...(c ? { tok: c.code } : {}) };
   };
   // Crew chain mode (0.23.0–0.33.x) was retired in 0.34.0: a failed crime no longer costs the crew chain anything
   // (API log "ubernew", 2026-10-20), so no crime can shrink it. Code kept in Archive/chain-mode/.
@@ -5781,7 +5864,7 @@
   function postVerify(body, cb) {
     if (typeof GM_xmlhttpRequest !== 'function') { cb({ ok: false, error: 'Tampermonkey blocked the request' }); return; }
     GM_xmlhttpRequest({
-      method: 'POST', url: VERIFY_URL, timeout: 20000, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body),
+      method: 'POST', url: VERIFY_URL, timeout: 20000, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify({ ...body, sv: SCRIPT_VERSION }),
       onload: (r) => { let j = null; try { j = JSON.parse(r.responseText); } catch (e) { /* not json */ } cb(j || { ok: false, error: 'bad reply (' + r.status + ')' }); },
       onerror: () => cb({ ok: false, error: 'could not reach the MeowStreets Info server' }),
       ontimeout: () => cb({ ok: false, error: 'the MeowStreets Info server did not answer' }),
@@ -6766,4 +6849,8 @@
 
   schedule();
   observe();
+  msxDeliver = msxHandle;
+  msxHeld.splice(0).forEach(([url, json]) => msxDeliver(url, json));
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', msxMain, { once: true }); else msxMain();
 })();
