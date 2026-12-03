@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.0
+// @version      0.56.1
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -335,6 +335,13 @@
         }));
       }
       if (Array.isArray(raw.crewJobTiers)) {
+        // 📜 Every rule of every job type as the game sends it (0.56.1): numbers, text and the role list only. The crew
+        // bot logs any change (the game can retune a job without notice).
+        out.crewJobRules = raw.crewJobTiers.filter((t) => t && typeof t === 'object' && t.id != null).map((t) => {
+          const r = {};
+          Object.entries(t).slice(0, 40).forEach(([k, v]) => { if (typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 60)) r[k] = v; else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) r[k] = v.slice(0, 12); });
+          return r;
+        });
         out.crewJobTiers = raw.crewJobTiers.map((t) => ({
           name: t.name, tier: t.tier, nerve: t.nerve, cut: t.cut, take: t.take, respect: t.respect,
           xp: t.xp, xpFail: t.xpFail, chance: t.baseChance, duration: t.duration, stake: t.stake,
@@ -390,6 +397,18 @@
         out.crewJobsDone = raw.crewJobs.filter((x) => x && x.status === 'completed' && (x.success === 0 || x.success === 1 || x.success === true || x.success === false) && Number.isFinite(x.chance))
           .map((x) => ({ id: x.id, tier: x.tier, chance: x.chance, preview: Number.isFinite(x.previewChance) ? x.previewChance : null, cats: (x.members || []).length, tools: x.tools,
             startsAt: x.starts_at || null, closedAt: x.closed_at || null, won: x.success === 1 || x.success === true, total: Number.isFinite(x.winTotal) ? x.winTotal : null }));
+        // 📜 The full record of each finished job (0.56.1, user request 2026-12-03: "all the info"): who sat where, their
+        // level and payout, the planner, when it was opened / launched / closed, the stake, and who paid the members'
+        // cut and when. The game only lists about a day of finished jobs, so the crew bot keeps them (crew only).
+        const pos = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+        const nn = (v) => (Number.isFinite(v) ? v : null);
+        out.crewJobsFull = raw.crewJobs.filter((x) => x && x.status === 'completed' && Number.isInteger(x.id) && (x.success === 0 || x.success === 1 || x.success === true || x.success === false))
+          .map((x) => ({ id: x.id, tier: x.tier, name: x.name || x.tierName || null, won: x.success === 1 || x.success === true, chance: nn(x.chance), preview: nn(x.previewChance), tools: nn(x.tools),
+            createdAt: pos(x.created_at), startsAt: pos(x.starts_at), endsAt: pos(x.ends_at), closedAt: pos(x.closed_at),
+            plannerId: Number.isInteger(x.planner_id) ? x.planner_id : null, take: nn(x.take), nerve: nn(x.nerve), respect: nn(x.respectReward), stake: nn(x.stake), held: nn(x.held),
+            total: nn(x.winTotal), cut: nn(x.cut), cutPaidBy: Number.isInteger(x.cut_paid_by) ? x.cut_paid_by : null, cutPaidByName: typeof x.cut_paid_by_name === 'string' ? x.cut_paid_by_name : null,
+            cutPaidAt: pos(x.cut_paid_at), cutUntil: pos(x.cutUntil),
+            members: (x.members || []).filter((m) => m && Number.isInteger(m.user_id)).map((m) => ({ id: m.user_id, name: m.name, role: m.role, level: nn(m.level), xp: nn(m.xp), payout: nn(m.payout), ready: !!m.ready })) }));
         out.crewJobsPlan = raw.crewJobs.filter((x) => x && x.status === 'planning' && Number.isFinite(x.previewChance))
           .map((x) => ({ id: x.id, tier: x.tier, cats: (x.members || []).length, chance: x.previewChance, tools: x.tools }));
       }
@@ -1379,7 +1398,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.0';
+  const SCRIPT_VERSION = '0.56.1';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1443,6 +1462,10 @@
       body.roleTitles = apiState.crewJobRoles || {};
       if (apiState.crewJobsDone) body.jobsDone = apiState.crewJobsDone;
       if (apiState.crewJobsPlan) body.jobsPlan = apiState.crewJobsPlan;
+      // 📜 Full finished-job records and the job rules (0.56.1): only ones the bot hasn't confirmed yet.
+      const full = jobsFullForBot();
+      if (full.jobs.length) body.jobsFull = full.jobs;
+      if (full.rules) body.jobRules = full.rules;
     }
     // Heists you are in (0.32.0), for the bot's heist posts; only when the game sent
     // its heist list. Member names and roles, never ids.
@@ -1528,7 +1551,11 @@
     const wait = shareLastAt + SHARE_MIN_GAP_MS - Date.now();
     if (wait > 0) { if (!shareTimer) shareTimer = setTimeout(() => { shareTimer = null; shareCrew(); }, wait); return; }
     shareLastSig = sig; shareLastAt = Date.now();
-    sendToCrewBot(body, (r) => { if (r && r.ok && body.supplies) suppliesSent(body.supplies.at); });
+    sendToCrewBot(body, (r) => {
+      if (!(r && r.ok)) return;
+      if (body.supplies) suppliesSent(body.supplies.at);
+      if (body.jobsFull || body.jobRules) jobsFullSent(body.jobsFull || [], body.jobRules || null);
+    });
   }
 
   // ─── Shared stock prices (crew pool, 0.20.0) ──────────────────────────────
@@ -3321,6 +3348,25 @@
     const names = {};
     ids.forEach((id) => { const it = apiState && apiState.storeItems && apiState.storeItems[id]; if (it && it.name) names[id] = it.name; });
     return { at: s.at, stash: s.stash || null, log: s.rows || [], spans: s.spans || [], names };
+  }
+  // 📜 Finished crew jobs, full (0.56.1): each one goes to the bot until it says ok, and again only when it changes
+  // (the members' cut gets paid later). The job rules likewise. Kept: what was sent, by job id (jobs the game still
+  // lists) and the rules as text.
+  const JOBS_FULL_SENT_KEY = 'ms_jobs_full_sent_v1'; // { jobs: { id: sig }, rules: sig }
+  function jobsFullForBot() {
+    const sent = GM_getValue(JOBS_FULL_SENT_KEY, null) || {};
+    const had = sent.jobs || {};
+    const jobs = ((apiState && apiState.crewJobsFull) || []).filter((j) => had[j.id] !== JSON.stringify(j)).slice(0, 25);
+    const rulesSig = apiState && apiState.crewJobRules && apiState.crewJobRules.length ? JSON.stringify(apiState.crewJobRules) : null;
+    return { jobs, rules: rulesSig && rulesSig !== sent.rules ? apiState.crewJobRules : null };
+  }
+  function jobsFullSent(jobs, rules) {
+    const sent = GM_getValue(JOBS_FULL_SENT_KEY, null) || {};
+    const listed = new Set(((apiState && apiState.crewJobsFull) || []).map((j) => j.id));
+    const had = {};
+    Object.entries(sent.jobs || {}).forEach(([id, s]) => { if (listed.has(Number(id))) had[id] = s; });
+    jobs.forEach((j) => { had[j.id] = JSON.stringify(j); });
+    GM_setValue(JOBS_FULL_SENT_KEY, { jobs: had, rules: rules ? JSON.stringify(rules) : sent.rules || null });
   }
   // Once the bot has them, the rows and stretches go (it keeps them); unless the tab showed more meanwhile.
   function suppliesSent(at) {
