@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.2
+// @version      0.56.3
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -364,6 +364,9 @@
       // time (its own check on `endsAt`, unchanged).
       // 0.17.4 (user request): the Discord-message tabs list EVERY active job in the crew, not only the ones you
       // are in, so a message can be made for any of them -- yours first. `mine` keeps the sidebar pill on your own.
+      // 0.56.3: `activeJobId` (the job you're in, or null) comes with EVERY reply, partial ones too (it has no _h hash),
+      // so it is always current, even when the job list itself was left out.
+      if ('activeJobId' in raw) out.activeJobId = raw.activeJobId == null ? null : String(raw.activeJobId);
       if (Array.isArray(raw.crewJobs)) {
         out.crewJobsSeen = true; // crew sharing: only a real list may tell the bot that posted jobs are over
         const isMine = (x) => !!x.mine || (raw.activeJobId != null && x.id === raw.activeJobId);
@@ -671,7 +674,7 @@
     return stateCache;
   }
   function saveStateCache() { if (stateSaveTimer) { clearTimeout(stateSaveTimer); stateSaveTimer = 0; } try { GM_setValue(STATE_CACHE_KEY, stateCache); } catch (e) { /* ignore */ } }
-  function saveStateCacheSoon() { if (!stateSaveTimer) stateSaveTimer = setTimeout(saveStateCache, 15000); }
+  function saveStateCacheSoon() { if (!stateSaveTimer) stateSaveTimer = setTimeout(saveStateCache, 5000); } // 0.56.3: 5 s (was 15) so other tabs find it
   try { window.addEventListener('pagehide', () => { if (stateSaveTimer) saveStateCache(); }); } catch (e) { /* ignore */ }
   const pathGet = (o, parts) => parts.reduce((x, p) => (x == null ? undefined : x[p]), o);
   function mergeState(raw) {
@@ -681,15 +684,27 @@
       if (raw.player && Array.isArray(raw.crimes)) { stateCache = { raw, hashes: {} }; saveStateCacheSoon(); }
       return raw;
     }
-    const c = loadStateCache();
+    let c = loadStateCache();
     const hashes = {};
+    // 0.56.3: the game's copy is shared by all its tabs, ours was kept per tab, so another tab's newer section never
+    // reached this one. A section ours is behind on is looked up once in the copy all tabs save (GM storage).
+    let shared;
+    const sharedCopy = () => {
+      if (shared === undefined) { try { const s = GM_getValue(STATE_CACHE_KEY, null); shared = s && s.raw && typeof s.raw === 'object' ? { raw: s.raw, hashes: s.hashes || {} } : null; } catch (e) { shared = null; } }
+      return shared;
+    };
     Object.entries(h).forEach(([key, hash]) => {
       const parts = key.split('.');
       if (pathGet(raw, parts) != null) { hashes[key] = hash; return; } // sent this time
-      if (!c) return;
+      if (!c) { c = sharedCopy(); if (!c) return; }
+      let src = c;
       const known = c.hashes[key];
-      if (known != null && known !== hash) return; // the game has a newer one than ours: leave it out
-      const old = pathGet(c.raw, parts);
+      if (known != null && known !== hash) { // the game has a newer one than ours: another tab's, or leave it out
+        const s = sharedCopy();
+        if (!s || s.hashes[key] !== hash) return;
+        src = s;
+      }
+      const old = pathGet(src.raw, parts);
       if (old === undefined) return;
       let o = raw;
       for (let i = 0; i < parts.length - 1; i++) {
@@ -707,7 +722,10 @@
   function onApiStateResponse(json) {
     noteCells(json);
     const ex = extractApiState(json);
-    if (ex) { apiState = ex; noteUses(ex.events); noteFightCats(); notePierFromState(); noteLedger(ex.crewLedger); schedule(); shareCrew(); syncGear(); syncFish(); } // nothing in the DOM changed, so redraw by hand to pick up the new numbers
+    if (ex) noteGameJobs(ex); // 0.56.3: the job list (when confirmed current) and job types, for every tab
+    if (ex) { apiState = ex;
+      // The sidebar job timer from the freshest job list when this reply left the list out.
+      if (!ex.activeCrewJob) { const mj = myJob(); if (mj && !mj.unknown && mj.status === 'running' && mj.endsAt) ex.activeCrewJob = { name: mj.name, endsAt: mj.endsAt }; } noteUses(ex.events); noteFightCats(); notePierFromState(); noteLedger(ex.crewLedger); schedule(); shareCrew(); syncGear(); syncFish(); } // nothing in the DOM changed, so redraw by hand to pick up the new numbers
   }
 
   // ─── Tuna / catnip uses today (0.30.0, user request) ──────────────────────
@@ -1407,7 +1425,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.2';
+  const SCRIPT_VERSION = '0.56.3';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1532,6 +1550,8 @@
             skip: Array.isArray(j.contractPay.skip) ? j.contractPay.skip.map(Number).filter(Number.isFinite) : [], at: Date.now() });
           schedule();
         }
+        // 🧰 The crew's jobs now (0.56.3): running from the official API desk, recruiting from the crew's scripts.
+        if (j && j.jobsLive) { noteBotJobs(j.jobsLive); schedule(); }
         if (j && Array.isArray(j.loanCats)) {
           const ids = j.loanCats.map(Number).filter(Number.isInteger);
           if (JSON.stringify(ids) !== JSON.stringify(GM_getValue(LOAN_CATS_KEY, []))) GM_setValue(LOAN_CATS_KEY, ids);
@@ -3266,6 +3286,8 @@
   // (crew job cuts too; the bot only uses ones that match what's owed). Kept: the last 60 of those, nothing else.
   const TREASURY_PAYS_KEY = 'ms_treasury_pays_v1';
   function onCrewResponse(json) {
+    // 0.56.3: the Crew page's running jobs, with their cats (another fresh source for the 🧰 job lock).
+    if (json && apiState && apiState.crew && json.id === apiState.crew.id) { noteCrewPageJobs(json); schedule(); }
     if (!json || !Array.isArray(json.ledger)) return;
     noteLedger(json.ledger.map(ledgerRow).filter(Boolean));
     const list = json.ledger.filter((l) => l && l.reason === 'crew_pay' && typeof l.actor === 'string' && Number(l.amount) > 0 && Number(l.at) > 0)
@@ -5728,7 +5750,8 @@
     const tiers = apiState?.crewJobTiers || [];
     if (!tiers.length) { setHtml(body, '<p class="msx-inv-note">Waiting for the game’s own crew job data (open this page once it has loaded).</p>'); return; }
     // 🚀 The crew's jobs still recruiting, each with when to launch it (0.51.2).
-    const recruiting = (apiState?.myCrewJobs || []).filter((j) => j.status === 'planning');
+    const jv = jobsNow(); // 0.56.3: the freshest job list (the game's own may have been left out of this reply)
+    const recruiting = (jv && jv.recruitingKnown ? jv.list : apiState?.myCrewJobs || []).filter((j) => j.status === 'planning');
     let h = '<p class="msx-launch-rule"><b>🚀 Launch every crew job as soon as its minimum cats are in.</b> A job pays its respect once, however many cats are in it, so the fewest cats make the most respect per nerve.</p>';
     if (recruiting.length) {
       h += '<ul class="msx-launch">' + recruiting.map((j) => {
@@ -6229,14 +6252,117 @@
   // in none. Every page carries the crew's jobs (crewJobs, crewJobTiers, activeJobId), so no page visit is needed.
   const JOB_ORDER = [7, 6, 4, 5, 3, 1];
   const jobNm = (t) => String(t.name || '').replace(/^The /, ''); // "a Bank of Whiskers", not "a The Bank of Whiskers"
-  const myJob = () => ((apiState && apiState.myCrewJobs) || []).find((j) => j.mine && (j.status === 'running' || j.status === 'planning')) || null;
+
+  // ─── 🧰 The crew's jobs right now, from the freshest source (0.56.3) ───
+  // User report 2026-12-03: in a running Bank, the script said "No Bank of Whiskers is running or recruiting: start one!"
+  // and locked crimes. Since the game's 2026-12-03 build every reply only carries what changed (even the first after
+  // Ctrl+F5; the game keeps its own copy), so the script's copy of the job list can fall behind (another tab saw the
+  // change, or a reply it never got); the game then leaves the list out and the script used to take that as "no jobs".
+  // User: "Always rely on the API for information where we can". Now, kept for every tab (GM storage):
+  //  - the game's own list whenever a reply confirms it current (JOBS_GAME_KEY): running + recruiting;
+  //  - the crew bot's list (JOBS_LIVE_KEY, in its reply to each crew update): running jobs from the official API desk
+  //    (read every minute), recruiting ones from the crew's scripts (the official API doesn't list those);
+  //  - the Crew page's own reply (JOBS_CREWPAGE_KEY): running jobs with their cats.
+  // Running and recruiting each come from the freshest source under 10 minutes old. Not known = no job advice and no
+  // 🧰 job lock (never "start one"); `activeJobId` (in every reply) says whether you're in a job at all.
+  const JOBS_GAME_KEY = 'ms_jobs_game_v1', JOBS_LIVE_KEY = 'ms_jobs_live_v1', JOBS_CREWPAGE_KEY = 'ms_jobs_crewpage_v1';
+  const JOB_TIERS_KEY = 'ms_job_tiers_v1'; // the job types' rules: rarely change, kept for replies that leave them out
+  const JOB_FRESH_MS = 10 * 60000;
+  const JOB_TIER_BY_NAME = { 'corner shakedown': 1, 'fish market skim': 2, 'warehouse job': 3, 'dockside container': 4, 'armoured van': 5, 'casino count room': 6, 'the bank of whiskers': 7 };
+  const jobRoleId = (r) => {
+    if (typeof r !== 'string' || !r) return null;
+    const l = r.toLowerCase();
+    const hit = Object.entries((apiState && apiState.crewJobRoles) || {}).find(([, v]) => String((v && v.title) || v || '').toLowerCase() === l);
+    return hit ? hit[0] : ({ 'getaway driver': 'driver', 'inside cat': 'inside', 'second driver': 'wheelman' })[l] || l;
+  };
+  // Called with each game reply: keep the game's list (when this reply confirmed it) and the job types for all tabs.
+  let jobsGameSig = '';
+  function noteGameJobs(ex, now = Date.now()) {
+    const crew = ex.crew && ex.crew.id;
+    if (Array.isArray(ex.crewJobTiers) && ex.crewJobTiers.length) {
+      const sig = JSON.stringify(ex.crewJobTiers);
+      if (sig !== JSON.stringify(GM_getValue(JOB_TIERS_KEY, null))) GM_setValue(JOB_TIERS_KEY, ex.crewJobTiers);
+    } else {
+      const saved = GM_getValue(JOB_TIERS_KEY, null);
+      if (Array.isArray(saved) && saved.length) ex.crewJobTiers = saved;
+    }
+    if (!ex.crewJobsSeen || !crew) return;
+    const sig = JSON.stringify(ex.myCrewJobs);
+    const old = GM_getValue(JOBS_GAME_KEY, null);
+    // Saved when it changed, else at most once a minute (only its time moves).
+    if (sig !== jobsGameSig || !old || !(old.at > now - 60000)) { jobsGameSig = sig; GM_setValue(JOBS_GAME_KEY, { at: now, crew, list: ex.myCrewJobs }); }
+  }
+  function noteCrewPageJobs(json, now = Date.now()) {
+    if (!json || !Array.isArray(json.running) || !Number.isInteger(json.id)) return;
+    const list = json.running.filter((j) => j && j.id != null).slice(0, 20).map((j) => ({
+      id: String(j.id), name: j.name || null, status: 'running', endsAt: Number(j.ends_at) || null,
+      members: (Array.isArray(j.cats) ? j.cats : []).slice(0, 10).map((c) => ({ id: c && Number.isInteger(c.id) ? c.id : null, role: jobRoleId(c && c.role), name: (c && c.name) || null })),
+    }));
+    GM_setValue(JOBS_CREWPAGE_KEY, { at: now, crew: json.id, list });
+  }
+  function noteBotJobs(live, now = Date.now()) {
+    if (!live || typeof live !== 'object' || !Array.isArray(live.list) || !apiState || !apiState.crew) return;
+    GM_setValue(JOBS_LIVE_KEY, { crew: apiState.crew.id, got: now, runningAt: Number(live.runningAt) || null, recruitingAt: Number(live.recruitingAt) || null, list: live.list.slice(0, 40) });
+  }
+  // { list, runningKnown, recruitingKnown, at } or null when nothing fresh is known. Each job: id (string), name, tier,
+  // status ('running' | 'planning'), endsAt, members [{ id, role, name }], minMembers, maxMembers, mine.
+  let jobsMemo = null;
+  function jobsNow(now = Date.now()) {
+    if (jobsMemo && jobsMemo.state === apiState && now - jobsMemo.t < 1000) return jobsMemo.v;
+    const v = jobsNowRaw(now);
+    jobsMemo = { state: apiState, t: now, v };
+    return v;
+  }
+  function jobsNowRaw(now) {
+    if (!apiState || !apiState.crew || apiState.crew.id == null) return null;
+    const crew = apiState.crew.id;
+    const ok = (x) => x && typeof x === 'object' && x.crew === crew && Array.isArray(x.list);
+    const fresh = (t) => Number(t) > now - JOB_FRESH_MS && Number(t) <= now + 60000;
+    const isRun = (j) => j && j.status === 'running';
+    const isRec = (j) => j && j.status === 'planning';
+    const g = GM_getValue(JOBS_GAME_KEY, null), b = GM_getValue(JOBS_LIVE_KEY, null), c = GM_getValue(JOBS_CREWPAGE_KEY, null);
+    const runs = [], rec = [];
+    if (ok(g) && fresh(g.at)) { runs.push({ at: g.at, list: g.list.filter(isRun) }); rec.push({ at: g.at, list: g.list.filter(isRec) }); }
+    if (ok(b) && fresh(b.runningAt)) runs.push({ at: b.runningAt, list: b.list.filter(isRun) });
+    if (ok(b) && fresh(b.recruitingAt)) rec.push({ at: b.recruitingAt, list: b.list.filter(isRec) });
+    if (ok(c) && fresh(c.at)) runs.push({ at: c.at, list: c.list.filter(isRun) });
+    if (!runs.length && !rec.length) return null;
+    const newest = (a) => a.sort((x, y) => y.at - x.at)[0] || null;
+    const R = newest(runs), P = newest(rec);
+    const runIds = new Set((R ? R.list : []).map((j) => String(j.id)));
+    const tiers = apiState.crewJobTiers || [];
+    const me = apiState.myId, act = apiState.activeJobId;
+    const list = (R ? R.list : []).concat((P ? P.list : []).filter((j) => !runIds.has(String(j.id)))).map((j) => {
+      const tier = Number.isInteger(j.tier) ? j.tier : JOB_TIER_BY_NAME[String(j.name || '').toLowerCase()] || null;
+      const td = tiers.find((t) => t.tier === tier) || {};
+      const members = Array.isArray(j.members) ? j.members : [];
+      // Yours: the game's `mine`, its activeJobId (current in every reply), or your cat id in a seat.
+      const mine = !!j.mine || (act != null && String(j.id) === act) || (me != null && members.some((m) => m && m.id === me));
+      return Object.assign({}, j, { id: String(j.id), tier, members, mine, minMembers: j.minMembers ?? td.minMembers ?? null, maxMembers: j.maxMembers ?? td.maxMembers ?? null });
+    });
+    return { list, runningKnown: !!R, recruitingKnown: !!P, at: Math.min(R ? R.at : Infinity, P ? P.at : Infinity) };
+  }
+  // Your job: the job record, or { unknown: true } when the game says you're in one (activeJobId) that no fresh list
+  // has yet, or null when you're in none (or that isn't known: then nothing is advised or locked either).
+  function myJob() {
+    const v = jobsNow();
+    const act = apiState && apiState.activeJobId;
+    const j = v ? v.list.find((x) => x.mine && (x.status === 'running' || x.status === 'planning')) : null;
+    if (j) return j;
+    if (act != null) return { unknown: true, id: act };
+    return null;
+  }
   // The best job at time `at` (now by default): { kind: 'join' | 'start', tier, job }. A job of a kind is "free" when
   // one is recruiting with an open seat (join), or none can block a new one (start): the four big jobs run one of each
   // kind at a time, so a running one blocks until it ends (one ending by `at` doesn't); the others can run many.
+  // 0.56.3: from jobsNow(); null unless both the running and the recruiting jobs are known (a missing list is never
+  // "none running": that is what told a cat in a running Bank to start one).
   function bestJob(at = Date.now()) {
     const lvl = apiState && apiState.playerLevel;
     const tiers = (apiState && apiState.crewJobTiers) || [];
-    const jobs = ((apiState && apiState.myCrewJobs) || []).filter((j) => j.status === 'running' || j.status === 'planning');
+    const v = jobsNow();
+    if (!v || !v.runningKnown || !v.recruitingKnown) return null;
+    const jobs = v.list.filter((j) => j.status === 'running' || j.status === 'planning');
     const cap = apiState.caps && apiState.caps.nerve > 0 ? apiState.caps.nerve : Infinity;
     if (!Number.isFinite(lvl) || !tiers.length) return null;
     for (const n of JOB_ORDER) {
@@ -6271,6 +6397,7 @@
   function jobGate(now, base) {
     const j = myJob();
     const tierOf = (x) => ((apiState && apiState.crewJobTiers) || []).find((t) => t.tier === x.tier) || {};
+    if (j && j.unknown) return null; // in a job the game named, but no fresh list has it yet: hold nothing back
     if (j && j.status === 'running') return jobPlan(now, base);
     if (j) {
       const min = j.minMembers || tierOf(j).minMembers;
