@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.3
+// @version      0.56.4
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -914,6 +914,8 @@
       #msx-invest, #msx-heists, #msx-crewjobs, #msx-trading { margin:18px 0; padding:12px 16px; border-radius:12px; background:rgba(0,0,0,.28);
         border:1px solid var(--ms-line, rgba(231,237,225,.15)); color:var(--ms-bone, #e7ede1); font-size:13px; }
       #msx-invest summary { cursor:pointer; font-size:16px; font-weight:700; }
+      #msx-trading summary { cursor:pointer; } #msx-trading summary h2 { display:inline; }
+      .msx-mastfold > summary { cursor:pointer; }
       .msx-players { margin:0 0 12px; padding:8px 14px; border-radius:12px; background:rgba(0,0,0,.28);
         border:1px solid var(--ms-line, rgba(231,237,225,.15)); color:var(--ms-bone, #e7ede1); font-size:13px; }
       .msx-players summary { cursor:pointer; font-weight:700; }
@@ -1212,6 +1214,12 @@
     if (!d || !d.classList || !d.classList.contains('msx-odds')) return;
     if (d.open) oddsOpen.add(d.dataset.key); else oddsOpen.delete(d.dataset.key);
   }, true);
+  // ⭐ The mastery box on job pages folded (0.56.4): one setting for every job, remembered per browser.
+  const MAST_FOLD_KEY = 'ms_mastery_folded_v1';
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (d && d.classList && d.classList.contains('msx-mastfold')) GM_setValue(MAST_FOLD_KEY, !d.open);
+  }, true);
 
   function oddsHtmlFromApi(c) {
     const a = c.api;
@@ -1425,7 +1433,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.3';
+  const SCRIPT_VERSION = '0.56.4';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2828,8 +2836,9 @@
       heatHtml = `<div class="msx-crimeheat${api.hot || heat >= HOT_HEAT ? ' hot' : ''}">${bits.join(' · ')}</div>`;
     }
     const mn = masteryNext(api);
-    const mastHtml = !mn ? '' : `<div class="msx-crimeheat">⭐ <b>Mastery ${mn.level}</b>` + (mn.max ? ' · the top level' : ` · ${mn.exact ? '' : 'about '}${fmtInt(mn.toGo)} more success${mn.toGo === 1 ? '' : 'es'} to level ${mn.level + 1}` +
-      (mn.exact ? ` (${fmtInt(mn.got)} of ${fmtInt(mn.need)})` : ` (${mn.pct}% there)`)) + ' · each level: +1 odds, +2.5% pay, +1 clean-job chance</div>' + masteryLossHtml(api) + masteryPlanHtml(crime, api);
+    // Foldable (user request 2026-12-04): the ⭐ line stays in sight, click it to show/hide the rest (remembered).
+    const mastHtml = !mn ? '' : `<details class="msx-mastfold"${GM_getValue(MAST_FOLD_KEY, false) ? '' : ' open'}><summary class="msx-crimeheat">⭐ <b>Mastery ${mn.level}</b>` + (mn.max ? ' · the top level' : ` · ${mn.exact ? '' : 'about '}${fmtInt(mn.toGo)} more success${mn.toGo === 1 ? '' : 'es'} to level ${mn.level + 1}` +
+      (mn.exact ? ` (${fmtInt(mn.got)} of ${fmtInt(mn.need)})` : ` (${mn.pct}% there)`)) + '</summary><div class="msx-crimeheat">Each level: +1 odds, +2.5% pay, +1 clean-job chance</div>' + masteryLossHtml(api) + masteryPlanHtml(crime, api) + '</details>';
     // The job's own %, capped at its ceiling; each place's odds (the dock's "Odds", what the game rolls) can go past
     // it ("Sure-footed", e.g. 98% at the clock's bell rope against a 96% job: user, 2026-11-13).
     const html = heatHtml + mastHtml + `<small>The job's odds: ${api.chance}% with your bonuses and heat${api.ceiling ? ` (its ceiling is ${api.ceiling}%)` : ''}. Each place shows its own odds above, which can go past it ("Sure-footed"); those are what count.</small>` +
@@ -5792,6 +5801,7 @@
     setHtml(body, h);
   }
 
+  const TRADE_FOLD_KEY = 'ms_trading_folded_v1'; // the Trading box folded (0.56.4)
   function ensureTradingPanel() {
     // Confirmed on the live site (2026-09-30): the Trading page really is at /trading.
     if (location.pathname.replace(/\/+$/, '') !== '/trading') { document.getElementById('msx-trading')?.remove(); return; }
@@ -5801,7 +5811,11 @@
     if (!panel) {
       panel = document.createElement('section');
       panel.id = 'msx-trading';
-      panel.innerHTML = '<h2>Listed vs Whiskers & Co. price</h2><div class="msx-calc-body"></div>';
+      // Foldable (user request 2026-12-04): click the title to hide/show; open unless you closed it (remembered).
+      panel.innerHTML = '<details class="msx-tradefold"><summary><h2>Listed vs Whiskers & Co. price</h2></summary><div class="msx-calc-body"></div></details>';
+      const fold = panel.querySelector('details');
+      fold.open = !GM_getValue(TRADE_FOLD_KEY, false);
+      fold.addEventListener('toggle', () => GM_setValue(TRADE_FOLD_KEY, !fold.open));
       // At the top of the page (user request), not appended after everything else on it.
       host.insertBefore(panel, host.firstChild);
     }
