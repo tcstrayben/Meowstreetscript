@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.4
+// @version      0.56.6
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -368,7 +368,8 @@
       // so it is always current, even when the job list itself was left out.
       if ('activeJobId' in raw) out.activeJobId = raw.activeJobId == null ? null : String(raw.activeJobId);
       if (Array.isArray(raw.crewJobs)) {
-        out.crewJobsSeen = true; // crew sharing: only a real list may tell the bot that posted jobs are over
+        // crew sharing: only a real, current list may tell the bot that posted jobs are over (0.56.6: not a stale one)
+        out.crewJobsSeen = !(Array.isArray(raw._stale) && raw._stale.includes('crewJobs'));
         const isMine = (x) => !!x.mine || (raw.activeJobId != null && x.id === raw.activeJobId);
         // Your own job (by `activeJobId`) is kept even if a capture leaves its status out -- the older fallback.
         const activeJobs = raw.crewJobs.filter((x) => x && (x.status === 'running' || x.status === 'planning' || (raw.activeJobId != null && x.id === raw.activeJobId)))
@@ -693,16 +694,17 @@
       if (shared === undefined) { try { const s = GM_getValue(STATE_CACHE_KEY, null); shared = s && s.raw && typeof s.raw === 'object' ? { raw: s.raw, hashes: s.hashes || {} } : null; } catch (e) { shared = null; } }
       return shared;
     };
+    const stale = [];
     Object.entries(h).forEach(([key, hash]) => {
       const parts = key.split('.');
       if (pathGet(raw, parts) != null) { hashes[key] = hash; return; } // sent this time
       if (!c) { c = sharedCopy(); if (!c) return; }
       let src = c;
       const known = c.hashes[key];
-      if (known != null && known !== hash) { // the game has a newer one than ours: another tab's, or leave it out
+      let behind = false;
+      if (known != null && known !== hash) { // the game has a newer one than ours: another tab's, else ours (old)
         const s = sharedCopy();
-        if (!s || s.hashes[key] !== hash) return;
-        src = s;
+        if (s && s.hashes[key] === hash) src = s; else behind = true;
       }
       const old = pathGet(src.raw, parts);
       if (old === undefined) return;
@@ -712,8 +714,13 @@
         o = o[parts[i]];
       }
       o[parts[parts.length - 1]] = old;
-      hashes[key] = hash; // the game left it out, so its copy (the one ours came from) is still current
+      // 0.56.6 (user report 2026-12-05: the crew box and the job covers flashed on and off about once a second): a
+      // section the game changed but left out used to be dropped, so nerve, the crew… vanished until the next reply
+      // that carried it. Now the last one we have stays (marked `_stale`; our old hash is kept so it's still behind
+      // until the game sends the new one). A stale job list is never taken as current (crewJobsSeen).
+      if (behind) { stale.push(key); hashes[key] = known; } else hashes[key] = hash; // left out and unchanged: still current
     });
+    if (stale.length) Object.defineProperty(raw, '_stale', { value: stale, enumerable: false, configurable: true });
     stateCache = { raw, hashes };
     saveStateCacheSoon();
     return raw;
@@ -1433,7 +1440,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.4';
+  const SCRIPT_VERSION = '0.56.6';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1708,8 +1715,8 @@
   // Each hidden feat stays exactly as the game shows it ("???" / "Hidden until you earn it.") -- the page keeps
   // showing that even after you earn one (2026-10-04: "Payday" held, page still "???"), but the game's data then has
   // its name and criteria. One line is added under each: "✅ You earned this: name: criteria" for your own (from
-  // your own data, works without sharing), "🔓 Crew found: criteria" for one a crewmate has earned (sharing on; the
-  // name stays hidden, user request). The page lists feats in the data's order, so the Nth "Hidden until you earn
+  // your own data, works without sharing), "🔓 Crew found: name: criteria" for one a crewmate has earned (sharing on;
+  // the name was left out until 0.56.5, when the user asked for it: "i need the names of the merits displayed"). The page lists feats in the data's order, so the Nth "Hidden until you earn
   // it." is the Nth hidden feat, earned or not (0.24.1 fix: 0.22.0 skipped earned ones, so the counts never matched
   // once anyone held one and nothing was shown). Skipped if the counts still differ.
   function drawHiddenFeats() {
@@ -1734,7 +1741,7 @@
       if (line.className !== cls) line.className = cls;
       const html = mine
         ? `✅ You earned this: <b>${escHtml(f.name)}</b>: ${escHtml(f.criteria)}`
-        : `🔓 Crew found: ${escHtml(found.criteria)}`;
+        : `🔓 Crew found: ${found.name ? `<b>${escHtml(found.name)}</b>: ` : ''}${escHtml(found.criteria)}`; // name shown since 0.56.5 (user 2026-12-05)
       if (line.innerHTML !== html) line.innerHTML = html;
       setTitle(line, mine ? 'From your own game data (the page keeps hidden feats as ??? even once earned).' : 'Shared by a script user who has earned this feat (sharing). Not shown by the game.');
     });
@@ -6440,7 +6447,6 @@
     if (!onCrew || !inOwnCrew() || myJob()) { clear(); return; }
     const best = bestJob();
     if (!best) { clear(); return; }
-    const lockOn = lockState('job') === 'on';
     const covered = new Set();
     const lvl = apiState.playerLevel;
     const tiers = apiState.crewJobTiers || [];
@@ -6458,6 +6464,16 @@
     // The advised card: of the best kind, the one with the most cats.
     const pick = best.kind !== 'join' ? null : recruiting.filter((c) => cardName(c) === best.tier.name)
       .sort((a, b) => b.querySelectorAll('.tf-slot.is-taken').length - a.querySelectorAll('.tf-slot.is-taken').length)[0] || null;
+    // 0.56.6 (user report 2026-12-05: "the nerve lock is locking people out of doing crew jobs"): the page itself is the
+    // last word. Covers and Plan locks only when the page agrees with the advice: "join" needs that job's card with a
+    // free seat on the page; "start" needs none of that kind recruiting (or, for the big four, running) on it. Otherwise
+    // (the list was a moment old: the job filled, launched, or was just planned) nothing is covered, so no cat is ever
+    // locked out of every job.
+    const sameKind = [...document.querySelectorAll('article.tf-job')].filter((c) => cardName(c) === best.tier.name);
+    const agrees = best.kind === 'join' ? !!pick
+      : !sameKind.some((c) => c.querySelector('.tf-slot.is-free') || (best.tier.oneAtATime && c.classList.contains('is-running')));
+    if (!agrees) { clear(); return; } // no 👉/🆕/⚠️ either: they'd point at a job the page doesn't show
+    const lockOn = lockState('job') === 'on';
     const goTo = best.kind === 'join' ? `Join the ${jobNm(best.tier)} instead (👉 on its card).` : `Start a ${jobNm(best.tier)} instead (Plan a job, below): none is running or recruiting.`;
     recruiting.forEach((card) => {
       const t = tiers.find((x) => x.name === cardName(card));
