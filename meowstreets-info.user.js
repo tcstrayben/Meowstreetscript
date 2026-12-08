@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.6
+// @version      0.56.7
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -216,7 +216,9 @@
       if (raw.crew && raw.crewWeek && Array.isArray(raw.crewWeek.contracts)) {
         out.crewWeek = {
           ends: Number(raw.crewWeek.ends) || 0,
-          contracts: raw.crewWeek.contracts.filter((c) => c && c.id).map((c) => ({ id: String(c.id), name: c.name || String(c.id), goal: Number(c.goal) || 0, got: Number(c.got) || 0, done: !!c.done })),
+          // 🪜 tiers (game update 2026-12-07): the three amounts each paid on reaching it; `goal` is only Tier 2.
+          contracts: raw.crewWeek.contracts.filter((c) => c && c.id).map((c) => ({ id: String(c.id), name: c.name || String(c.id), goal: Number(c.goal) || 0, got: Number(c.got) || 0, done: !!c.done,
+            tiers: contractTierAts(c.tiers) })),
         };
       }
       if (raw.street && Number.isFinite(raw.street.level)) out.playerLevel = raw.street.level;
@@ -1186,6 +1188,7 @@
       .msx-kpay { margin-top:8px; padding-top:6px; border-top:1px dashed var(--ms-line, rgba(231,237,225,.15)); font-size:12px; }
       .msx-kpay-h b, .msx-kpay-me b { color:var(--ms-gold, #e9c46a); }
       .msx-kpay-me { margin-top:2px; }
+      .msx-kpay-even { margin-top:2px; color:var(--msx-crew,#8fcbff); }
       .msx-kpay-all summary { cursor:pointer; opacity:.8; margin-top:2px; }
       .msx-kpay-all div { padding-left:10px; }
       .msx-kpay-all span { opacity:.6; font-size:11px; }
@@ -1440,7 +1443,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.6';
+  const SCRIPT_VERSION = '0.56.7';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1562,7 +1565,9 @@
         // their pay (0.45.1, 🚫 on the bot).
         if (j && j.contractPay && typeof j.contractPay === 'object' && Number.isFinite(Number(j.contractPay.cut))) {
           GM_setValue(CONTRACT_CUT_KEY, { cut: Number(j.contractPay.cut), ends: Number(j.contractPay.ends) || null, paid: j.contractPay.paid && typeof j.contractPay.paid === 'object' ? j.contractPay.paid : {},
-            skip: Array.isArray(j.contractPay.skip) ? j.contractPay.skip.map(Number).filter(Number.isFinite) : [], at: Date.now() });
+            skip: Array.isArray(j.contractPay.skip) ? j.contractPay.skip.map(Number).filter(Number.isFinite) : [],
+            even: j.contractPay.even && typeof j.contractPay.even === 'object' ? j.contractPay.even : {},
+            recv: j.contractPay.recv && typeof j.contractPay.recv === 'object' ? j.contractPay.recv : {}, at: Date.now() });
           schedule();
         }
         // 🧰 The crew's jobs now (0.56.3): running from the official API desk, recruiting from the crew's scripts.
@@ -3290,11 +3295,28 @@
   const CONTRACTS_KEY = 'ms_crew_contracts_v1';
   // For the crew bot (sharing on): each contract's id, name, what it counts and the crew's cash reward for it
   // (`reward`); nothing else, nothing of yours.
+  // Since the tiers (0.56.7) also the contract's level (the bot's 🐾 even share counts the cats at that level or up);
+  // the bot takes a tiered contract's cash from the game API's own tiers.
   function contractPayForBot() {
     const saved = GM_getValue(CONTRACTS_KEY, null);
     if (!saved || !(saved.ends > Date.now()) || !Array.isArray(saved.list)) return null;
-    const list = saved.list.filter((c) => c.pay && Number.isFinite(Number(c.pay.cash))).map((c) => ({ id: c.id, name: c.name, counts: c.counts, reward: Number(c.pay.cash) }));
+    const reward = (c) => (c.pay && Number.isFinite(Number(c.pay.cash)) ? Number(c.pay.cash) : c.tiers && c.tiers.length ? c.tiers.reduce((a, t) => a + (t.cash || 0), 0) : NaN);
+    const list = saved.list.filter((c) => Number.isFinite(reward(c))).map((c) => ({ id: c.id, name: c.name, counts: c.counts, reward: reward(c), level: c.level }));
     return list.length ? { ends: saved.ends, list } : null;
+  }
+  // 🪜 Crew contract tiers (game update 2026-12-07): /api/state crewWeek gives the amounts ([505, 1010, 1515]), the
+  // Contracts tab's reply may give objects ({ at, respect, cash, item, quantity, paid } in the official API). Both
+  // read here: the amounts, ascending.
+  function tierAt(t) { return Number(t && typeof t === 'object' ? t.at ?? t.goal ?? t.need : t) || 0; }
+  function contractTierAts(tiers) {
+    return Array.isArray(tiers) ? tiers.map(tierAt).filter((n) => n > 0).sort((a, b) => a - b) : [];
+  }
+  function contractTiers(tiers) {
+    return Array.isArray(tiers) ? tiers.filter((t) => tierAt(t) > 0).map((t) => {
+      const o = t && typeof t === 'object' ? t : {};
+      const pay = o.pay && typeof o.pay === 'object' ? o.pay : o;
+      return { at: tierAt(t), respect: Number(pay.respect) || 0, cash: Number(pay.cash) || 0, item: pay.item || null, quantity: Number(pay.quantity) || 0, paid: o.paid === true };
+    }).sort((a, b) => a.at - b.at) : [];
   }
 
   // Treasury payments to members (0.44.3, user request: tick contract pay off by itself). The Crew page's own reply
@@ -3486,9 +3508,28 @@
     cards.forEach((li) => {
       const name = ((li.querySelector('h4') || {}).textContent || '').trim();
       const c = saved && saved.ends > Date.now() && Array.isArray(saved.list) ? saved.list.find((x) => x.name === name) : null;
-      const cash = c && c.pay ? Number(c.pay.cash) : NaN;
+      // 🪜 Tiered (0.56.7, game update 2026-12-07): crew rule (user 2026-12-07): only tiers the crew has been PAID for
+      // count, and members are paid at the end of the week. Paid tiers from the bot (official API) when it has this
+      // week, else the tab's own `paid` flags. A tier reached but not paid yet adds nothing.
+      const cc = c ? crewContracts() : null;
+      const live = cc && cc.list.find((x) => x.id === c.id);
+      const tiered = !!(c && Array.isArray(c.tiers) && c.tiers.length && c.tiers.some((t) => t.cash > 0));
+      const got = live ? live.got : c ? c.got : 0;
+      const recv = tiered && cfg && cfg.ends === saved.ends && cfg.recv && cfg.recv[c.id] ? cfg.recv[c.id] : null;
+      const paidTiers = tiered ? c.tiers.filter((t) => t.paid) : [];
+      const cash = !c ? NaN : tiered ? (recv ? Number(recv.cash) || 0 : paidTiers.reduce((a, t) => a + t.cash, 0)) : c.pay ? Number(c.pay.cash) : NaN;
+      const hit = tiered ? (recv ? Number(recv.tiers) || 0 : paidTiers.length) : 0;
+      const reached = tiered ? c.tiers.filter((t) => got >= t.at).length : 0;
+      const even = c && live ? evenShareText(live) : '';
       let box = li.querySelector(':scope > .msx-kpay');
-      if (!c || !Number.isFinite(cash) || !cfg || !Array.isArray(c.shares) || !c.shares.length) { if (box) box.remove(); return; }
+      if (!c || !Number.isFinite(cash) || !cfg || !Array.isArray(c.shares) || (!c.shares.length && !even)) { if (box) box.remove(); return; }
+      // Tiered: payable once every tier is in AND paid to the crew (early), else at the week's end (this box goes at the
+      // reset); never one tier at a time (user 2026-12-07).
+      const done = tiered ? hit >= c.tiers.length : c.done;
+      // 🧊 Last tier reached: counts stop there (crew rule, user 2026-12-07); the bot sends them as they were then.
+      const frozen = recv && Array.isArray(recv.shares) ? new Map(recv.shares.map((x) => [Number(x.id), Number(x.got) || 0])) : null;
+      if (frozen) c.shares = c.shares.map((x) => ({ ...x, got: frozen.get(x.id) || 0 }));
+      if (tiered) c.done = done;
       const pool = Math.floor((cash * (100 - cfg.cut)) / 100);
       const paid = new Set(cfg.ends === saved.ends && Array.isArray(cfg.paid[c.id]) ? cfg.paid[c.id] : []);
       // 🚫 Skipped (and not already paid): what they add counts for nobody, as on the bot.
@@ -3499,10 +3540,16 @@
       const rows = c.shares.filter((s) => s.got > 0).sort((a, b) => b.got - a.got).map((s) => ({ ...s, skip: out(s), owed: out(s) || !total ? 0 : Math.floor((pool * s.got) / total) }));
       const me = rows.find((s) => apiState && s.id === apiState.myId);
       const line = (s) => (s.skip ? `🚫 ${escHtml(s.name)} ${n0(s.got)} <span>skipped</span>` : `${paid.has(s.id) ? '✅ ' : ''}${escHtml(s.name)} ${n0(s.got)} → ${usd(s.owed)} <span>${word(s.id)}</span>`);
-      const html = `<div class="msx-kpay-h">💰 Crew keeps ${cfg.cut}% (${usd(cash - pool)}) · <b>${usd(pool)}</b> split by contribution</div>` +
-        (me ? `<div class="msx-kpay-me">${me.skip ? `You: ${n0(me.got)} · 🚫 skipped (your share goes to the others)` : `You: ${n0(me.got)} → <b>${usd(me.owed)}</b> ${paid.has(me.id) ? '✅ paid' : word(me.id)}`}</div>` : '') +
-        `<details class="msx-kpay-all"><summary>Everyone's share (${rows.length})</summary>` +
-        rows.map((s) => `<div>${line(s)}</div>`).join('') + '</details>';
+      const waiting = tiered && reached > hit ? ` (${reached - hit} reached, reward not in yet)` : '';
+      const when = done ? ' · ✅ every tier paid to the crew: payable now' : frozen ? ` · 🧊 every tier in, counts stopped · payable once all ${c.tiers.length} are paid` : ' · paid when every tier is in and paid, else at the end of the week';
+      const head = tiered && !cash ? `💰 No tier paid to the crew yet${waiting}${when}`
+        : `💰 ${tiered ? `${usd(cash)} received from ${hit} of ${c.tiers.length} tiers${waiting} · ` : ''}Crew keeps ${cfg.cut}% (${usd(cash - pool)}) · <b>${usd(pool)}</b> split by contribution` +
+          (tiered ? when : '');
+      const html = `<div class="msx-kpay-h">${head}</div>` + (even ? `<div class="msx-kpay-even">${escHtml(even)}</div>` : '') +
+        (!rows.length || (tiered && !cash) ? ''
+          : (me ? `<div class="msx-kpay-me">${me.skip ? `You: ${n0(me.got)} · 🚫 skipped (your share goes to the others)` : `You: ${n0(me.got)} → <b>${usd(me.owed)}</b> ${paid.has(me.id) ? '✅ paid' : word(me.id)}`}</div>` : '') +
+            `<details class="msx-kpay-all"><summary>Everyone's share (${rows.length})</summary>` +
+            rows.map((s) => `<div>${line(s)}</div>`).join('') + '</details>');
       if (!box) { box = document.createElement('div'); box.className = 'msx-kpay'; }
       const after = li.querySelector(':scope > .tf-kwho') || li.lastElementChild;
       if (after && after.nextElementSibling !== box && after !== box) after.after(box);
@@ -3516,7 +3563,7 @@
       list: json.contracts.filter((c) => c && c.id).map((c) => ({
         id: String(c.id), name: c.name || String(c.id), counts: typeof c.counts === 'string' ? c.counts : null, task: c.task || '', rule: c.rule || '',
         level: Number.isFinite(c.level) ? c.level : null, goal: Number(c.goal) || 0, got: Number(c.got) || 0, done: !!c.done,
-        mine: Number.isFinite(c.mine) ? c.mine : null, pay: c.pay && typeof c.pay === 'object' ? c.pay : null,
+        mine: Number.isFinite(c.mine) ? c.mine : null, pay: c.pay && typeof c.pay === 'object' ? c.pay : null, tiers: contractTiers(c.tiers),
         // Everyone's count toward it (0.44.2): for each member's share of the reward on this tab.
         shares: Array.isArray(c.shares) ? c.shares.filter((s) => s && Number.isFinite(Number(s.id))).map((s) => ({ id: Number(s.id), name: String(s.name || '?'), got: Number(s.got) || 0 })) : [],
       })),
@@ -3537,9 +3584,15 @@
       let crime = crimes.find((k) => k.id === c.id) || null;
       if (!crime && x.task) crime = crimes.find((k) => x.task.toLowerCase().includes(String(k.name).toLowerCase())) || null;
       const counts = x.counts || (crime ? 'crime' : null);
-      const kind = counts === 'crime' ? 'crime' : /attack/.test(counts || '') ? 'attack' : /heist/.test(counts || '') ? 'heist' : counts ? 'other' : null;
+      const kind = counts === 'crime' ? 'crime' : /attack/.test(counts || '') ? 'attack' : /heist/.test(counts || '') ? 'heist'
+        : /gym/.test(counts || '') || c.id === 'gym' ? 'gym' : counts ? 'other' : null;
+      // 🪜 Tiered (2026-12-07): the target shown is the next tier; done = every tier reached.
+      const tiers = contractTierAts(c.tiers && c.tiers.length ? c.tiers : x.tiers);
+      const hit = tiers.filter((at) => c.got >= at).length;
+      const tiered = tiers.length > 0;
       return {
-        id: c.id, name: c.name, goal: c.goal, got: c.got, done: c.done, kind, counts,
+        id: c.id, name: c.name, goal: tiered ? tiers[Math.min(hit, tiers.length - 1)] : c.goal, got: c.got, done: tiered ? hit >= tiers.length : c.done, kind, counts,
+        tiers, tiersHit: hit, tierNo: tiered && hit < tiers.length ? hit + 1 : null, payTiers: x.tiers || [],
         crimeId: kind === 'crime' && crime ? crime.id : null, crimeName: kind === 'crime' && crime ? crime.name : null,
         task: x.task || '', rule: x.rule || '', level: x.level ?? null, mine: x.mine ?? null, mineAt: saved && saved.at, pay: x.pay || null,
       };
@@ -3552,12 +3605,27 @@
     const h = Math.max(0, Math.floor(ms / 3600000));
     return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h >= 1 ? `${h}h ${Math.floor((ms % 3600000) / 60000)}m` : `${Math.max(1, Math.round(ms / 60000))}m`;
   }
-  const contractUnit = (c) => (/energy/.test(c.counts || '') ? ' energy' : '');
+  const contractUnit = (c) => (/energy/.test(c.counts || '') || c.kind === 'gym' ? ' energy' : '');
   const contractLabel = (c) => (c.crimeName || (c.kind === 'attack' ? 'Attacks outside crew' : c.kind === 'heist' ? 'Heists' : c.name));
+  // 🪜 " · Tier 2" while tiers are left, " · all tiers" once every one is reached.
+  const tierTag = (c) => (c.tierNo ? ` · Tier ${c.tierNo}` : c.tiers && c.tiers.length && c.done ? ' · all tiers' : '');
+  const payText = (p) => [p.respect ? p.respect + ' respect' : '', p.cash ? fmtMoney(p.cash) : '', p.item && p.quantity !== 0 ? `${p.quantity || 1} ${p.item}` : ''].filter(Boolean).join(', ');
   function contractTitle(c) {
-    const pay = c.pay ? `Pays ${[c.pay.respect ? c.pay.respect + ' respect' : '', c.pay.cash ? fmtMoney(c.pay.cash) : '', c.pay.item ? `${c.pay.quantity || 1} ${c.pay.item}` : ''].filter(Boolean).join(', ')}.` : '';
+    const pay = c.tiers && c.tiers.length
+      ? c.tiers.map((at, i) => { const p = (c.payTiers || []).find((t) => t.at === at); return `Tier ${i + 1} at ${fmtInt(at)}${c.got >= at ? ' ✅' : ''}${p ? ': ' + payText(p) : ''}.`; }).join(' ')
+      : c.pay ? `Pays ${payText(c.pay)}.` : '';
     const mine = c.mine != null ? ` You: ${fmtInt(c.mine)} (when you last opened Crew > Contracts).` : '';
-    return `${c.name}: ${c.task || contractLabel(c)}. ${c.rule ? c.rule + ' ' : ''}${pay}${mine}`.replace(/\.\./g, '.').trim();
+    const even = evenShareText(c);
+    return `${c.name}: ${c.task || contractLabel(c)}. ${c.rule ? c.rule + ' ' : ''}${pay}${mine}${even ? ' ' + even : ''}`.replace(/\.\./g, '.').trim();
+  }
+  // 🐾 Even share (0.56.7, user 2026-12-07): from the crew bot (sharing on), what each cat who can count toward it
+  // would do if everyone did the same, to the next tier and to the last, and per day for the days left.
+  function evenShareText(c) {
+    const cfg = GM_getValue(CONTRACT_CUT_KEY, null);
+    const e = cfg && cfg.even && cfg.even[c.id];
+    if (!e || !Array.isArray(e.to) || !e.to.length || c.done) return '';
+    return `🐾 Even share (${e.cats} cats${e.level ? ` at L${e.level}+` : ''}): ` +
+      e.to.map((t) => `${t.tier ? 'Tier ' + t.tier : 'goal'} ${fmtInt(t.each)} each, ~${fmtInt(t.perDay)}/day`).join(' · ');
   }
   const contractOff = (c) => c.level != null && apiState && Number.isFinite(apiState.playerLevel) && apiState.playerLevel < c.level;
 
@@ -3570,7 +3638,7 @@
     if (!cc || !cc.list.length) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.className = 'msx-contracts'; box.appendChild(el); }
     const rows = cc.list.map((c) => `<span class="msx-ct${c.done ? ' done' : ''}${contractOff(c) ? ' off' : ''}" title="${escHtml(contractTitle(c))}">` +
-      `<span>${c.done ? '✅ ' : ''}${escHtml(contractLabel(c))}${contractOff(c) ? ` (L${c.level}+)` : ''}</span><b>${fmtInt(c.got)}/${fmtInt(c.goal)}${contractUnit(c)}</b></span>`).join('');
+      `<span>${c.done ? '✅ ' : ''}${escHtml(contractLabel(c))}${contractOff(c) ? ` (L${c.level}+)` : ''}</span><b>${fmtInt(c.got)}/${fmtInt(c.goal)}${contractUnit(c)}${c.tierNo ? ` T${c.tierNo}` : ''}</b></span>`).join('');
     const html = `<span class="msx-ct-head">Crew contracts · ${fmtLeft(cc.ends - Date.now())} left</span>${rows}`;
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   }
@@ -3630,7 +3698,7 @@
       const m = (a.getAttribute('href') || '').match(/^\/crimes\/([a-z]+)\/?$/);
       const c = m ? byCrime.get(m[1]) : null;
       if (a.classList.contains('msx-crew-ct') !== !!c) a.classList.toggle('msx-crew-ct', !!c);
-      if (c) setTitle(a, `Crew contract ${c.name}: ${fmtInt(c.got)}/${fmtInt(c.goal)}`);
+      if (c) setTitle(a, `Crew contract ${c.name}: ${fmtInt(c.got)}/${fmtInt(c.goal)}${tierTag(c)}`);
       else if (a.title && a.title.startsWith('Crew contract ')) a.removeAttribute('title');
     });
   }
@@ -3648,9 +3716,10 @@
     dock.classList.toggle('msx-crew-dock', !!c);
     if (!c) { if (line) line.remove(); return; }
     const cc = crewContracts();
-    const html = `🤝 <b>Crew contract · ${escHtml(c.name)}</b>: ${fmtInt(c.got)}/${fmtInt(c.goal)}` +
+    const even = evenShareText(c);
+    const html = `🤝 <b>Crew contract · ${escHtml(c.name)}</b>: ${fmtInt(c.got)}/${fmtInt(c.goal)}${tierTag(c)}` +
       `${c.mine != null ? ` (you ${fmtInt(c.mine)})` : ''} · ${fmtLeft(cc.ends - Date.now())} left` +
-      (c.rule ? ` <small>${escHtml(c.rule)}</small>` : '');
+      (c.rule ? ` <small>${escHtml(c.rule)}</small>` : '') + (even ? `<br><small>${escHtml(even)}</small>` : '');
     if (!line) { line = document.createElement('div'); line.className = 'msx-ct-line'; }
     const after = dock.querySelector('.msx-chance') || dock.querySelector('.msx-pernerve') || dock.querySelector('dl.cs-quote');
     if (after && after.nextElementSibling !== line) after.after(line);
@@ -3662,7 +3731,7 @@
   // Heists). Other kinds only show in the sidebar until we see what they count.
   function drawContractBanner() {
     const path = location.pathname.replace(/\/+$/, '');
-    const want = /^\/(players|cat\/\d+|fight\/[^/]+)$/.test(path) ? 'attack' : path === '/heists' ? 'heist' : null;
+    const want = /^\/(players|cat\/\d+|fight\/[^/]+)$/.test(path) ? 'attack' : path === '/heists' ? 'heist' : path === '/cat-tree' ? 'gym' : null;
     const cc = want && crewContracts();
     const c = cc && cc.list.find((x) => x.kind === want && !x.done);
     let el = document.getElementById('msx-ct-banner');
@@ -3670,9 +3739,10 @@
     if (!c || !host) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.id = 'msx-ct-banner'; }
     if (host.firstElementChild !== el) host.prepend(el);
-    const html = `🤝 <b>Crew contract · ${escHtml(c.name)}</b>: ${fmtInt(c.got)}/${fmtInt(c.goal)}${contractUnit(c)}` +
+    const even = evenShareText(c);
+    const html = `🤝 <b>Crew contract · ${escHtml(c.name)}</b>: ${fmtInt(c.got)}/${fmtInt(c.goal)}${contractUnit(c)}${tierTag(c)}` +
       `${c.mine != null ? ` (you ${fmtInt(c.mine)})` : ''} · ${fmtLeft(cc.ends - Date.now())} left` +
-      (c.task ? ` <small>${escHtml(c.task)}${c.rule ? '. ' + escHtml(c.rule) : ''}</small>` : '');
+      (c.task ? ` <small>${escHtml(c.task)}${c.rule ? '. ' + escHtml(c.rule) : ''}</small>` : '') + (even ? `<br><small>${escHtml(even)}</small>` : '');
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   }
 
