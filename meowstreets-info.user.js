@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.0
+// @version      0.57.1
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1506,7 +1506,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.0';
+  const SCRIPT_VERSION = '0.57.1';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1629,6 +1629,7 @@
         if (j && j.contractPay && typeof j.contractPay === 'object' && Number.isFinite(Number(j.contractPay.cut))) {
           GM_setValue(CONTRACT_CUT_KEY, { cut: Number(j.contractPay.cut), ends: Number(j.contractPay.ends) || null, paid: j.contractPay.paid && typeof j.contractPay.paid === 'object' ? j.contractPay.paid : {},
             skip: Array.isArray(j.contractPay.skip) ? j.contractPay.skip.map(Number).filter(Number.isFinite) : [],
+            skipCrew: Array.isArray(j.contractPay.skipCrew) ? j.contractPay.skipCrew.map(Number).filter(Number.isFinite) : [],
             even: j.contractPay.even && typeof j.contractPay.even === 'object' ? j.contractPay.even : {},
             recv: j.contractPay.recv && typeof j.contractPay.recv === 'object' ? j.contractPay.recv : {},
             owe: Array.isArray(j.contractPay.owe) ? j.contractPay.owe : [], at: Date.now() });
@@ -3825,14 +3826,17 @@
       if (tiered) c.done = done;
       const pool = Math.floor((cash * (100 - cfg.cut)) / 100);
       const paid = new Set(cfg.ends === saved.ends && Array.isArray(cfg.paid[c.id]) ? cfg.paid[c.id] : []);
-      // 🚫 Skipped (and not already paid): what they add counts for nobody, as on the bot.
-      const skip = new Set(Array.isArray(cfg.skip) ? cfg.skip : []);
-      const out = (s) => skip.has(s.id) && !paid.has(s.id);
-      const total = c.shares.reduce((a, s) => a + (out(s) ? 0 : s.got), 0);
+      // 🚫 Skipped (and not already paid), as on the bot (0.57.1, user 2026-12-08): 🤝 `skip` = shared with the others
+      // (what they add counts for nobody); 🏦 `skipCrew` = the crew keeps their share (nobody else's amount changes).
+      const skipShare = new Set(Array.isArray(cfg.skip) ? cfg.skip : []);
+      const skipCrew = new Set(Array.isArray(cfg.skipCrew) ? cfg.skipCrew : []);
+      const out = (s) => (skipShare.has(s.id) || skipCrew.has(s.id)) && !paid.has(s.id);
+      const total = c.shares.reduce((a, s) => a + (out(s) && skipShare.has(s.id) ? 0 : s.got), 0);
       const word = (id) => (paid.has(id) ? 'paid' : c.done ? 'owed' : 'so far');
-      const rows = c.shares.filter((s) => s.got > 0).sort((a, b) => b.got - a.got).map((s) => ({ ...s, skip: out(s), owed: out(s) || !total ? 0 : Math.floor((pool * s.got) / total) }));
+      const rows = c.shares.filter((s) => s.got > 0).sort((a, b) => b.got - a.got)
+        .map((s) => ({ ...s, skip: out(s), toCrew: out(s) && !skipShare.has(s.id), owed: out(s) || !total ? 0 : Math.floor((pool * s.got) / total) }));
       const me = rows.find((s) => apiState && s.id === apiState.myId);
-      const line = (s) => (s.skip ? `🚫 ${escHtml(s.name)} ${n0(s.got)} <span>skipped</span>` : `${paid.has(s.id) ? '✅ ' : ''}${escHtml(s.name)} ${n0(s.got)} → ${usd(s.owed)} <span>${word(s.id)}</span>`);
+      const line = (s) => (s.skip ? `🚫 ${escHtml(s.name)} ${n0(s.got)} <span>skipped · ${s.toCrew ? 'crew keeps it' : 'shared with the others'}</span>` : `${paid.has(s.id) ? '✅ ' : ''}${escHtml(s.name)} ${n0(s.got)} → ${usd(s.owed)} <span>${word(s.id)}</span>`);
       const waiting = tiered && reached > hit ? ` (${reached - hit} reached, reward not in yet)` : '';
       const when = done ? ' · ✅ every tier paid to the crew: payable now' : frozen ? ` · 🧊 every tier in, counts stopped · payable once all ${c.tiers.length} are paid` : ' · paid when every tier is in and paid, else at the end of the week';
       const head = tiered && !cash ? `💰 No tier paid to the crew yet${waiting}${when}`
@@ -3840,7 +3844,7 @@
           (tiered ? when : '');
       const html = `<div class="msx-kpay-h">${head}</div>` +
         (!rows.length || (tiered && !cash) ? ''
-          : (me ? `<div class="msx-kpay-me">${me.skip ? `You: ${n0(me.got)} · 🚫 skipped (your share goes to the others)` : `You: ${n0(me.got)} → <b>${usd(me.owed)}</b> ${paid.has(me.id) ? '✅ paid' : word(me.id)}`}</div>` : '') +
+          : (me ? `<div class="msx-kpay-me">${me.skip ? `You: ${n0(me.got)} · 🚫 skipped (${me.toCrew ? '🏦 the crew keeps your share' : '🤝 your share goes to the others'})` : `You: ${n0(me.got)} → <b>${usd(me.owed)}</b> ${paid.has(me.id) ? '✅ paid' : word(me.id)}`}</div>` : '') +
             `<details class="msx-kpay-all"><summary>💰 Everyone's share (${rows.length})</summary>` +
             rows.map((s) => `<div>${line(s)}</div>`).join('') + '</details>');
       if (!box) { box = document.createElement('div'); box.className = 'msx-kpay'; }
