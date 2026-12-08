@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.56.8
+// @version      0.56.9
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -473,8 +473,11 @@
         out.alley = { strays: a.strays.slice(0, 6), visitor: a.visitor || null, rotatesAt: a.rotatesAt, visitorLeavesAt: a.visitorLeavesAt || 0, nextVisitAt: a.nextVisitAt || 0 };
       }
       if (Array.isArray(raw.strays)) {
-        out.strays = raw.strays.filter((s) => s && typeof s.id === 'string').slice(0, 12).map((s) => ({ id: s.id, name: s.name, bonus: s.bonus, tiers: s.tiers, rare: !!s.rare,
-          signature: s.signature ? { name: s.signature.name, description: s.signature.description } : null }));
+        // description + errand finds too (0.56.9): the bot's 🐱 alley card looks each stray up (🔎).
+        const ids = (l) => (Array.isArray(l) ? l.filter((x) => typeof x === 'string').slice(0, 6) : []);
+        out.strays = raw.strays.filter((s) => s && typeof s.id === 'string').slice(0, 12).map((s) => ({ id: s.id, name: s.name, description: s.description, bonus: s.bonus, tiers: s.tiers, rare: !!s.rare,
+          signature: s.signature ? { name: s.signature.name, description: s.signature.description } : null,
+          finds: s.finds ? { consumable: ids(s.finds.consumable), tool: ids(s.finds.tool) } : null }));
       }
       // 💼 Job ranks (0.53.0, user request 2026-11-18 "infer the purrfessions rank ladder"): rank, title, the shifts it
       // started at and the next rank's title and shifts, for the shared rank ladders (syncRungs).
@@ -925,6 +928,9 @@
       #msx-invest summary { cursor:pointer; font-size:16px; font-weight:700; }
       #msx-trading summary { cursor:pointer; } #msx-trading summary h2 { display:inline; }
       .msx-mastfold > summary { cursor:pointer; }
+      .msx-fold > summary { cursor:pointer; }
+      .msx-fold > summary > h2, .msx-fold > summary > h3, .msx-fold > summary > .msx-pierlog-t { display:inline; margin:0; }
+      .msx-fold[open] > .msx-fold-body { margin-top:8px; }
       .msx-players { margin:0 0 12px; padding:8px 14px; border-radius:12px; background:rgba(0,0,0,.28);
         border:1px solid var(--ms-line, rgba(231,237,225,.15)); color:var(--ms-bone, #e7ede1); font-size:13px; }
       .msx-players summary { cursor:pointer; font-weight:700; }
@@ -1174,6 +1180,9 @@
       .msx-muggable svg { display:block; }
       .msx-halfxp { margin-left:4px; font-size:11px; color:var(--ms-gold, #e9c46a); white-space:nowrap; cursor:help; vertical-align:middle; }
       .cp-chips > .msx-halfxp { margin-left:0; }
+      .msx-seen { margin-left:6px; font-size:11px; color:var(--ms-smoke, #8d9289); white-space:nowrap; cursor:help; vertical-align:middle; }
+      .msx-seen.msx-seen-now { color:var(--ms-lime, #b4df87); }
+      .msx-seen.msx-seen-stale { opacity:.7; }
       .msx-geartag { margin-left:4px; font-size:12px; cursor:help; vertical-align:middle; }
       .msx-geartag.msx-hasstats { font-size:11px; color:var(--ms-smoke, #8d9289); white-space:nowrap; font-variant-numeric:tabular-nums; }
       #msx-catgear { margin:8px 0; padding:6px 10px; border-left:3px solid var(--ms-gold, #e9c46a); font-size:12px; line-height:1.5; }
@@ -1236,6 +1245,30 @@
   document.addEventListener('toggle', (e) => {
     const d = e.target;
     if (d && d.classList && d.classList.contains('msx-mastfold')) GM_setValue(MAST_FOLD_KEY, !d.open);
+  }, true);
+  // ▾ Every box the script adds to a page folds (0.56.9, user request 2026-12-08: "every info box … can be folded"),
+  // each one remembered on its own (per browser): { box id: true = folded }. Trading, ⭐ mastery and the phone rail
+  // keep their own older settings.
+  const FOLDS_KEY = 'ms_folds_v1';
+  const isFolded = (id, dflt = false) => { const m = GM_getValue(FOLDS_KEY, null) || {}; return id in m ? !!m[id] : dflt; };
+  // Puts a fold in `box` (once) with `head` as its title; returns the body to draw into. The title is only rewritten
+  // when it changes, so a click on it isn't lost to a redraw.
+  function foldInto(box, id, head, bodyClass = '', dflt = false) {
+    let d = box.querySelector(':scope > details.msx-fold');
+    if (!d) {
+      box.innerHTML = `<details class="msx-fold" data-fold="${id}"${isFolded(id, dflt) ? '' : ' open'}><summary></summary><div class="msx-fold-body ${bodyClass}"></div></details>`;
+      d = box.firstElementChild;
+    }
+    const s = d.querySelector(':scope > summary');
+    if (s.dataset.head !== head) { s.innerHTML = head; s.dataset.head = head; }
+    return d.querySelector(':scope > .msx-fold-body');
+  }
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!d || !d.classList || !d.classList.contains('msx-fold') || !d.dataset.fold) return;
+    const m = GM_getValue(FOLDS_KEY, null) || {};
+    m[d.dataset.fold] = !d.open;
+    GM_setValue(FOLDS_KEY, m);
   }, true);
 
   function oddsHtmlFromApi(c) {
@@ -1450,7 +1483,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.56.8';
+  const SCRIPT_VERSION = '0.56.9';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2250,6 +2283,49 @@
     const c = muggable()[String(id)];
     return c ? ` <span class="msx-muggable" title="${escHtml(muggableTitle(c))}">${MONEYBAG_SVG}</span>` : '';
   };
+  // ─── 🕒 Last action beside each name on Players → Search (0.56.9, user request 2026-12-08) ───
+  // The game's list has no last-action time (only each cat's own page). With crew sharing on, the script asks the crew
+  // bot for the cats in each list reply it gets (POST /v1/seen { ids ≤ 100 } -> { cats: [[id, lastAt (0 = never did
+  // anything), checkedAt]] }), from its 📖 cat book: our crew to the minute (the desk), other cats from their last page
+  // read (daily if active, weekly or monthly when quiet). At most one ask every 10 s; each cat asked again after
+  // 10 minutes. Kept in memory only.
+  const SEEN_URL = 'http://168.138.79.225:3001/v1/seen';
+  const SEEN_FRESH_MS = 10 * 60000, SEEN_GAP_MS = 10500, SEEN_STALE_MS = 24 * 3600000;
+  const seenCats = new Map(); // id -> { last (ms, 0 = never did anything, null = not known), checked, got }
+  const seenWanted = new Set();
+  let seenBusy = false, seenAskedAt = 0, seenTimer = null;
+  function wantSeen(ids) {
+    const now = Date.now();
+    ids.forEach((id) => { const c = seenCats.get(id); if (!c || now - c.got > SEEN_FRESH_MS) seenWanted.add(id); });
+    syncSeen();
+  }
+  function syncSeen() {
+    if (!seenWanted.size || seenBusy || seenTimer || !sharingOn() || typeof GM_xmlhttpRequest !== 'function') return;
+    const wait = SEEN_GAP_MS - (Date.now() - seenAskedAt);
+    if (wait > 0) { seenTimer = setTimeout(() => { seenTimer = null; syncSeen(); }, wait); return; }
+    const ids = [...seenWanted].slice(0, 100);
+    ids.forEach((id) => seenWanted.delete(id));
+    seenBusy = true;
+    seenAskedAt = Date.now();
+    const done = () => { seenBusy = false; syncSeen(); };
+    GM_xmlhttpRequest({
+      method: 'POST', url: SEEN_URL, timeout: 15000, headers: { 'Content-Type': 'application/json' },
+      data: JSON.stringify({ v: 1, sender: shareId(), crew: shareCrewRef(), ids }),
+      onload: (r) => {
+        let j = null; try { j = botJson(r); } catch (e) { /* not json */ }
+        if (j && j.ok && Array.isArray(j.cats)) {
+          const got = Date.now();
+          ids.forEach((id) => seenCats.set(id, { last: null, checked: 0, got })); // not known: not asked again for 10 min
+          j.cats.forEach((c) => { if (Array.isArray(c) && Number.isInteger(c[0]) && Number.isFinite(c[1])) seenCats.set(c[0], { last: c[1], checked: Number(c[2]) || 0, got }); });
+          markMuggableRows();
+        }
+        done();
+      },
+      onerror: done, ontimeout: done,
+    });
+  }
+  const agoShort = (ms) => (ms < 3600000 ? `${Math.max(1, Math.floor(ms / 60000))}m` : ms < 48 * 3600000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 86400000)}d`);
+
   // The game's player table: the badge goes right after the name button in each row. Rows are virtual (re-used as you
   // scroll), so each badge remembers whose it is and is moved or removed when the row changes.
   function markMuggableRows() {
@@ -2295,6 +2371,28 @@
       if (tag.textContent !== halfXpText(h)) tag.textContent = halfXpText(h);
       setTitle(tag, halfXpTitle(h));
     });
+    // 🕒 last action (0.56.9), last in the name cell. A cat whose page was read over a day ago may have played since: "?".
+    const missing = [];
+    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+      const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
+      const id = m ? Number(m[1]) : null;
+      const c = id ? seenCats.get(id) : null;
+      if (id && !c) missing.push(id);
+      const host = b.parentElement;
+      let tag = host && host.querySelector(':scope > .msx-seen');
+      if (!c || c.last == null || !sharingOn()) { if (tag) tag.remove(); return; }
+      if (!tag) { tag = document.createElement('span'); tag.className = 'msx-seen'; }
+      if (host.lastElementChild !== tag) host.appendChild(tag);
+      const now = Date.now();
+      const stale = now - c.checked > SEEN_STALE_MS;
+      const text = c.last === 0 ? '🕒 no moves yet' : `🕒 ${agoShort(Math.max(0, now - c.last))} ago${stale ? '?' : ''}`;
+      if (tag.textContent !== text) tag.textContent = text;
+      tag.classList.toggle('msx-seen-stale', stale);
+      tag.classList.toggle('msx-seen-now', !stale && c.last > 0 && now - c.last < 3600000);
+      setTitle(tag, c.last === 0 ? 'This cat has never done anything (from the crew bot).'
+        : `Last action ${new Date(c.last).toUTCString().slice(5, 22)} UTC, from the crew bot's cat book${stale ? `. Last checked ${agoShort(now - c.checked)} ago, so it may have played since.` : '.'}`);
+    });
+    if (missing.length) wantSeen(missing);
     // 💸 what a cat took when it last hit you (0.49.5), right after the game's own "Hit you 1 day ago" tag. Only when it
     // took money (a fight it lost or a leave takes nothing).
     document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
@@ -2348,7 +2446,6 @@
   const PLAYERS_SEEN_KEY = 'ms_players_seen_v1'; // highest cat id seen on an earlier visit
   function newestCatSeen() { return Number(GM_getValue(PLAYERS_SEEN_KEY, 0)) || 0; }
   const NEW_CAT_MS = 24 * 3600000;
-  const playerListOpen = { 'msx-nocrew': false, 'msx-newcats': false };
   const isPlayersPage = () => location.pathname.replace(/\/+$/, '') === '/players';
 
   // Crewless cats' last action (0.46.9, user request "filter out people who have been inactive in the last 48 hours,
@@ -2411,8 +2508,10 @@
     if (players.seenBefore === undefined) players.seenBefore = stored > 0 ? stored : null;
     const maxId = Math.max(...[...players.api.values()].map((c) => c.id));
     if (maxId > stored) GM_setValue(PLAYERS_SEEN_KEY, maxId);
+    wantSeen(rows.map((c) => Number(c && c.id)).filter((id) => Number.isInteger(id) && id > 0)); // 🕒 (0.56.9)
     schedule();
   }
+
 
   // Fallback when the script missed the replies (it loads after the first one on a fresh reload): the rendered rows,
   // button.reg-hit aria-label "Mags, ID 72, rank 1, level 15, Odd Tuna Cult" + span.reg-crew (Screenshots 348–351).
@@ -2449,9 +2548,8 @@
       el = document.createElement('details');
       el.id = id;
       el.className = 'msx-players';
-      el.open = playerListOpen[id];
+      el.className = 'msx-players msx-fold'; el.dataset.fold = id; el.open = !isFolded(id, true); // ▾ remembered (0.56.9)
       el.innerHTML = '<summary></summary><div class="msx-nc-body"></div>';
-      el.addEventListener('toggle', () => { playerListOpen[id] = el.open; });
     }
     return el;
   }
@@ -2774,12 +2872,13 @@
         `<td class="${r === topCash ? 'msx-best' : ''}"${v ? ifWorks(v, 'cash') : ''}>${v ? (r === topCash ? '★ ' : '') + fmtMoney(v.eCash) : '—'}</td>` +
         `<td class="${r === topXp ? 'msx-best' : ''}"${v && v.xp != null ? ifWorks(v, 'xp') : ''}>${v && v.eXp != null ? (r === topXp ? '★ ' : '') + v.eXp.toFixed(1) : '—'}</td><td>${ms || '—'}</td></tr>`;
     }).join('');
-    const html = '<h3>Best place in each job</h3><table><thead><tr><th>Job</th><th title="The odds the game shows at the best place, with your bonuses and heat.">Success</th><th>Best place now</th>' +
+    const html = '<table><thead><tr><th>Job</th><th title="The odds the game shows at the best place, with your bonuses and heat.">Success</th><th>Best place now</th>' +
       '<th title="Expected: the middle of the payout per nerve × the odds, plus the clean-job chance. The safe and the clock pay once for all their steps, so it is spread over them. Hover a number for what it pays when it works.">$ per nerve</th><th title="Expected, the same way (a failed attempt gives no XP)">XP per nerve</th><th title="Mastery level, and successes to the next level. Each level: +1 odds, +2.5% pay, +1 clean-job chance">Mastery</th></tr></thead>' +
       `<tbody>${body}</tbody></table><small>Jobs you can do now (locked ones left out). Success is the game's odds at that place. Pay and XP are expected per nerve: failures pay nothing, and ${escHtml(cleanNote(cleanMults()))}.</small>`;
     if (!box) { box = document.createElement('section'); box.id = 'msx-crimetable'; }
     if (ladder.nextElementSibling !== box) ladder.after(box);
-    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    const tbody = foldInto(box, 'crimetable', '<h3>Best place in each job</h3>'); // ▾ (0.56.9)
+    if (tbody.dataset.html !== html) { tbody.innerHTML = html; tbody.dataset.html = html; }
   }
 
   // One job's page: pay and XP per nerve under the dock's numbers, the success %, the crew contract line and the heat lock.
@@ -4463,8 +4562,9 @@
     if (tideNow()) top.push(`<b>Tide:</b> ${escHtml(tideLine(now))}`);
     const t = pierFishTable(p);
     const sense = senseLine(p);
-    const html = `<div class="msx-pierlog-t">${escHtml(t.title)}</div>${top.length ? `<div>${top.join(' · ')}</div>` : ''}${sense ? `<div title="${escHtml(SENSE_TITLE)}">${sense}</div>${senseNextHtml(p)}` : ''}${t.html}`;
-    if (box.innerHTML !== html) box.innerHTML = html;
+    const pbody = foldInto(box, 'pierlog', `<span class="msx-pierlog-t">${escHtml(t.title)}</span>`); // ▾ (0.56.9)
+    const html = `${top.length ? `<div>${top.join(' · ')}</div>` : ''}${sense ? `<div title="${escHtml(SENSE_TITLE)}">${sense}</div>${senseNextHtml(p)}` : ''}${t.html}`;
+    if (pbody.dataset.html !== html) { pbody.innerHTML = html; pbody.dataset.html = html; }
   }
 
   // A plain heist-mask icon for the heist pill below -- drawn in the same flat style as the item/cat icons (not
@@ -5726,6 +5826,7 @@
       panel = document.createElement('details');
       panel.id = 'msx-invest';
       panel.innerHTML = '<summary>Investment Tracker</summary><div class="msx-inv-body"></div>';
+      panel.className = 'msx-fold'; panel.dataset.fold = 'invest'; panel.open = !isFolded('invest', true); // ▾ remembered (0.56.9)
       panel.addEventListener('click', (e) => investClick(e, panel));
       panel.addEventListener('change', investChange);
       table.insertAdjacentElement('afterend', panel);
@@ -5757,7 +5858,7 @@
     if (!panel) {
       panel = document.createElement('section');
       panel.id = 'msx-heists';
-      panel.innerHTML = '<h2>Heist XP/energy and $/energy</h2><div class="msx-calc-body"></div>';
+      foldInto(panel, 'heists', '<h2>Heist XP/energy and $/energy</h2>', 'msx-calc-body'); // ▾ (0.56.9)
       host.appendChild(panel);
     }
     const body = panel.querySelector('.msx-calc-body');
@@ -5900,7 +6001,7 @@
     if (!panel) {
       panel = document.createElement('section');
       panel.id = 'msx-crewjobs';
-      panel.innerHTML = '<h2>Crew jobs: respect, XP/nerve and $/nerve</h2><div class="msx-calc-body"></div>';
+      foldInto(panel, 'crewjobs', '<h2>Crew jobs: respect, XP/nerve and $/nerve</h2>', 'msx-calc-body'); // ▾ (0.56.9)
       host.appendChild(panel);
     }
     const body = panel.querySelector('.msx-calc-body');
