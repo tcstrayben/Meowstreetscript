@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.1
+// @version      0.57.2
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1506,7 +1506,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.1';
+  const SCRIPT_VERSION = '0.57.2';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2701,6 +2701,14 @@
     return { cash: Number.isFinite(cash) ? cash * p * (1 + crit * (m.cash - 1)) : null, xp: Number.isFinite(xp) ? xp * p * (1 + crit * (m.xp - 1)) : null, crit: crit * 100, p: p * 100, m };
   }
 
+  // ✨ A job's clean-job chance (user request 2026-12-09: "show clean job chance on crimes"): the game's own
+  // `criticalChance` (5 + mastery + Sharp eyes ranks); none at all at 80+ heat. { pct, hot } or null when not sent.
+  function cleanChance(api) {
+    if (!api || !Number.isFinite(api.criticalChance)) return null;
+    return { pct: Math.max(0, Math.min(100, api.criticalChance)), hot: !!(api.hot || (Number.isFinite(api.heat) && api.heat >= HOT_HEAT)) };
+  }
+  const cleanCell = (cc) => (!cc ? '—' : cc.hot ? `<span class="msx-cleanhot" title="80+ heat: no clean jobs until the district cools (${cc.pct}% when it does)">0% 🔥</span>` : `${cc.pct}%`);
+
   // A place's best paying button: pay per nerve uses the middle of the range; a job that pays once at the end (safe,
   // clock) is spread over all its steps. `cash`/`xp` = when it works; `eCash`/`eXp` = expected (above). Best = expected.
   function placeValue(crime, place, api) {
@@ -2895,10 +2903,10 @@
       const ms = masteryShort(masteryNext(apiState.crimes[norm(r.c.name)]));
       return `<tr${ct ? ' class="msx-crew-row"' : ''}><td>${escHtml(r.c.name)}${chip}</td><td>${v && v.odds != null ? v.odds + '%' : Number.isFinite(r.c.chance) ? r.c.chance + '%' : '—'}</td><td>${r.best ? escHtml(r.best.p.name) : '<i>nothing open</i>'}</td>` +
         `<td class="${r === topCash ? 'msx-best' : ''}"${v ? ifWorks(v, 'cash') : ''}>${v ? (r === topCash ? '★ ' : '') + fmtMoney(v.eCash) : '—'}</td>` +
-        `<td class="${r === topXp ? 'msx-best' : ''}"${v && v.xp != null ? ifWorks(v, 'xp') : ''}>${v && v.eXp != null ? (r === topXp ? '★ ' : '') + v.eXp.toFixed(1) : '—'}</td><td>${ms || '—'}</td></tr>`;
+        `<td class="${r === topXp ? 'msx-best' : ''}"${v && v.xp != null ? ifWorks(v, 'xp') : ''}>${v && v.eXp != null ? (r === topXp ? '★ ' : '') + v.eXp.toFixed(1) : '—'}</td><td>${ms || '—'}</td><td>${cleanCell(cleanChance(apiState.crimes[norm(r.c.name)]))}</td></tr>`;
     }).join('');
     const html = '<table><thead><tr><th>Job</th><th title="The odds the game shows at the best place, with your bonuses and heat.">Success</th><th>Best place now</th>' +
-      '<th title="Expected: the middle of the payout per nerve × the odds, plus the clean-job chance. The safe and the clock pay once for all their steps, so it is spread over them. Hover a number for what it pays when it works.">$ per nerve</th><th title="Expected, the same way (a failed attempt gives no XP)">XP per nerve</th><th title="Mastery level, and successes to the next level. Each level: +1 odds, +2.5% pay, +1 clean-job chance">Mastery</th></tr></thead>' +
+      '<th title="Expected: the middle of the payout per nerve × the odds, plus the clean-job chance. The safe and the clock pay once for all their steps, so it is spread over them. Hover a number for what it pays when it works.">$ per nerve</th><th title="Expected, the same way (a failed attempt gives no XP)">XP per nerve</th><th title="Mastery level, and successes to the next level. Each level: +1 odds, +2.5% pay, +1 clean-job chance">Mastery</th><th title="Clean-job chance: the game\'s own (5 + mastery + Sharp eyes). A clean job pays more cash and XP. None at 80+ heat (🔥).">Clean</th></tr></thead>' +
       `<tbody>${body}</tbody></table><small>Jobs you can do now (locked ones left out). Success is the game's odds at that place. Pay and XP are expected per nerve: failures pay nothing, and ${escHtml(cleanNote(cleanMults()))}.</small>`;
     if (!box) { box = document.createElement('section'); box.id = 'msx-crimetable'; }
     if (ladder.nextElementSibling !== box) ladder.after(box);
@@ -2978,13 +2986,17 @@
       bits.push(heat <= 0 ? 'cool' : left > 0 ? `0 in ~${fmtClock(left)}` : 'cooling');
       heatHtml = `<div class="msx-crimeheat${api.hot || heat >= HOT_HEAT ? ' hot' : ''}">${bits.join(' · ')}</div>`;
     }
+    // ✨ Clean-job chance (user request 2026-12-09), above the mastery line: each mastery level adds 1.
+    const cc = cleanChance(api);
+    const cleanHtml = !cc ? '' : `<div class="msx-crimeheat${cc.hot ? ' hot' : ''}">✨ <b>Clean-job chance ${cc.hot ? '0%' : cc.pct + '%'}</b>` +
+      (cc.hot ? ` · none at 80+ heat (${cc.pct}% once it cools)` : ` · ${escHtml(cleanNote(cleanMults()))}`) + '</div>';
     const mn = masteryNext(api);
     // Foldable (user request 2026-12-04): the ⭐ line stays in sight, click it to show/hide the rest (remembered).
     const mastHtml = !mn ? '' : `<details class="msx-mastfold"${GM_getValue(MAST_FOLD_KEY, false) ? '' : ' open'}><summary class="msx-crimeheat">⭐ <b>Mastery ${mn.level}</b>` + (mn.max ? ' · the top level' : ` · ${mn.exact ? '' : 'about '}${fmtInt(mn.toGo)} more success${mn.toGo === 1 ? '' : 'es'} to level ${mn.level + 1}` +
       (mn.exact ? ` (${fmtInt(mn.got)} of ${fmtInt(mn.need)})` : ` (${mn.pct}% there)`)) + '</summary><div class="msx-crimeheat">Each level: +1 odds, +2.5% pay, +1 clean-job chance</div>' + masteryLossHtml(api) + masteryPlanHtml(crime, api) + '</details>';
     // The job's own %, capped at its ceiling; each place's odds (the dock's "Odds", what the game rolls) can go past
     // it ("Sure-footed", e.g. 98% at the clock's bell rope against a 96% job: user, 2026-11-13).
-    const html = heatHtml + mastHtml + `<small>The job's odds: ${api.chance}% with your bonuses and heat${api.ceiling ? ` (its ceiling is ${api.ceiling}%)` : ''}. Each place shows its own odds above, which can go past it ("Sure-footed"); those are what count.</small>` +
+    const html = heatHtml + cleanHtml + mastHtml + `<small>The job's odds: ${api.chance}% with your bonuses and heat${api.ceiling ? ` (its ceiling is ${api.ceiling}%)` : ''}. Each place shows its own odds above, which can go past it ("Sure-footed"); those are what count.</small>` +
       oddsHtmlFromApi({ api, key: norm(crime.name) });
     if (!box) { box = document.createElement('div'); box.className = 'msx-chance'; }
     const after = dock.querySelector('.msx-pernerve') || quote;
