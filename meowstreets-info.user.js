@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.2
+// @version      0.57.3
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -309,10 +309,13 @@
       // never read as a whole.
       if (raw.player && typeof raw.player === 'object') out.protectedUntil = raw.player.protected_until || 0;
       if (Number.isFinite(raw.bountyOnMe)) out.bountyOnMe = raw.bountyOnMe;
-      // Every consumable shares a cooldown with others of its own family (only "tuna" for Premium tuna, and
-      // "catnip" for Catnip tea, are confirmed so far -- from the user's own data, not guessed).
+      // Cooldowns by the game's own name. Since build 20261211T152117Z one per BAR ("bar:energy" for tuna,
+      // "bar:nerve" for tea, "bar:happiness" for yarn; see BAR_STEP_MS). The last known ends are kept (BAR_CD_KEY)
+      // for a reply that doesn't carry the list at all.
       out.cooldowns = {};
       (raw.cooldowns || []).forEach((c) => { if (c && c.item) out.cooldowns[c.item] = c.expires || 0; });
+      out.cooldownsSeen = Array.isArray(raw.cooldowns);
+      if (out.cooldownsSeen) noteBarCooldowns(out.cooldowns);
       out.usedUp = Array.isArray(raw.usedUp) ? raw.usedUp.slice() : [];
       // Only these two fields of `player` are ever kept here too (see the note on protectedUntil above).
       if (raw.player && typeof raw.player === 'object') { out.energy = raw.player.energy; out.nerve = raw.player.nerve; }
@@ -499,7 +502,6 @@
           history: (raw.stocks.history || []).map((h) => ({ id: h.company, price: h.price, at: h.at })),
         };
       }
-      out.dailyCap = raw.rules && Number.isFinite(raw.rules.dailyConsumableCap) ? raw.rules.dailyConsumableCap : null;
       // Nerve back per minute (0.51.0, for the mastery plan: 0.2 = 288 a day, API log 2026-11-16).
       out.nerveRegen = raw.regen && Number.isFinite(raw.regen.nerve) ? raw.regen.nerve : null;
       (raw.events || []).forEach((e) => {
@@ -737,55 +739,39 @@
     if (ex) noteGameJobs(ex); // 0.56.3: the job list (when confirmed current) and job types, for every tab
     if (ex) { apiState = ex;
       // The sidebar job timer from the freshest job list when this reply left the list out.
-      if (!ex.activeCrewJob) { const mj = myJob(); if (mj && !mj.unknown && mj.status === 'running' && mj.endsAt) ex.activeCrewJob = { name: mj.name, endsAt: mj.endsAt }; } noteUses(ex.events); noteFightCats(); notePierFromState(); noteLedger(ex.crewLedger); schedule(); shareCrew(); syncGear(); syncFish(); } // nothing in the DOM changed, so redraw by hand to pick up the new numbers
+      if (!ex.activeCrewJob) { const mj = myJob(); if (mj && !mj.unknown && mj.status === 'running' && mj.endsAt) ex.activeCrewJob = { name: mj.name, endsAt: mj.endsAt }; } noteFightCats(); notePierFromState(); noteLedger(ex.crewLedger); schedule(); shareCrew(); syncGear(); syncFish(); } // nothing in the DOM changed, so redraw by hand to pick up the new numbers
   }
 
-  // ─── Tuna / catnip uses today (0.30.0, user request) ──────────────────────
-  // The game caps each at `rules.dailyConsumableCap` (12) a day, resetting 00:00 UTC, but sends no running count --
-  // only `usedUp` once you hit it. Each use is a Mews event ("Used Premium tuna. Restored 25 energy.", kind "use"),
-  // and the last 20 events come with every state and action reply (the Mews page has 50), so the script counts
-  // today's by event id (each counted once, across tabs). Uses made elsewhere (another device) are only counted if
-  // they're still in a list the script sees.
-  const USES_KEY = 'ms_daily_uses_v1'; // { day: 'YYYY-MM-DD' (UTC), tuna: [event ids], catnip: [event ids] }
-  const USE_FAMILY = [[/^Used Premium tuna\b/i, 'tuna'], [/^Used Catnip tea\b/i, 'catnip']];
+  // ─── Tuna / tea / yarn cooldowns (0.57.3, game build 20261211T152117Z) ──────
+  // The cooldown is per BAR now, not per item: the game's `cooldowns` list has "bar:energy" (Premium tuna),
+  // "bar:nerve" (Catnip tea) and "bar:happiness" (Ball of yarn). Each use adds 2 hours to that bar's cooldown and it
+  // can stack up to 24 hours, so up to 12 can go in at once (chat 2026-12-11 + API log "ambrose and cooldowns": 12 tuna
+  // = 24 h, 11 tea = 22 h, 5 yarn = 10 h, all to the second). The 24 h top fits the 12-tuna figure; a refused 13th
+  // hasn't been seen yet. The old count of 12 a day no longer stops you (`usedToday` 17 tuna with no `usedUp`), so
+  // the 00:00 UTC reset gives nothing back: only the cooldown running down does. Before 0.57.3 the script counted
+  // "Used …" events for 12 a day and a 1-hour wait per item; both are gone.
+  const BAR_STEP_MS = 2 * 3600000;
+  const BAR_CAP_MS = 24 * 3600000;
+  const BAR_USES = Math.round(BAR_CAP_MS / BAR_STEP_MS); // 12
   const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
-  function loadUses() {
-    const u = GM_getValue(USES_KEY, null);
-    const today = utcDay(Date.now());
-    return u && u.day === today ? u : { day: today, tuna: [], catnip: [] };
+  const BAR_CD_KEY = 'ms_bar_cooldowns_v1'; // { 'bar:energy': end ms, ... } from the last reply that had the list
+  function noteBarCooldowns(cds) {
+    const keep = {};
+    Object.keys(cds || {}).forEach((k) => { if (/^bar:/.test(k)) keep[k] = cds[k]; });
+    const old = GM_getValue(BAR_CD_KEY, null);
+    if (JSON.stringify(old) !== JSON.stringify(keep)) GM_setValue(BAR_CD_KEY, keep);
   }
-  // The last use of each, kept through the daily reset (0.51.0, user report 2026-11-16: used at 23:59, the pill said
-  // "ready" right after 00:00 while the game still had the cooldown). The cooldown is always exactly 60 minutes from
-  // the "Used …" event (API logs 2026-11-14 and 11-16: used 23:59:14 → cooldown until 00:59:14), so the pill also
-  // counts down from the last use when the game's own cooldown isn't in the reply.
-  const LAST_USE_KEY = 'ms_last_use_v1'; // { tuna: ms, catnip: ms }
-  const USE_COOLDOWN_MS = 60 * 60000;
-  function noteLastUses(events) {
-    const last = GM_getValue(LAST_USE_KEY, {}) || {};
-    let changed = false;
-    (events || []).forEach((e) => {
-      if (!e || e.kind !== 'use' || !Number.isFinite(e.at)) return;
-      const fam = (USE_FAMILY.find(([re]) => re.test(String(e.body))) || [])[1];
-      if (fam && !(last[fam] >= e.at)) { last[fam] = e.at; changed = true; }
-    });
-    if (changed) GM_setValue(LAST_USE_KEY, last);
-  }
-  function noteUses(events) {
-    noteLastUses(events);
-    const u = loadUses();
-    const dayStart = Date.parse(u.day + 'T00:00:00Z');
-    let changed = false;
-    (events || []).forEach((e) => {
-      if (!e || e.kind !== 'use' || e.id == null || !(e.at >= dayStart)) return;
-      const fam = (USE_FAMILY.find(([re]) => re.test(String(e.body))) || [])[1];
-      if (!fam || u[fam].includes(String(e.id))) return;
-      u[fam].push(String(e.id)); changed = true;
-    });
-    if (changed) GM_setValue(USES_KEY, u);
+  // What a bar's cooldown allows now: time left, how many fit under the 24 h top, and when the next one fits.
+  function barRoom(bar, now = Date.now()) {
+    const cds = apiState && apiState.cooldownsSeen ? apiState.cooldowns : (GM_getValue(BAR_CD_KEY, {}) || {});
+    const end = Number(cds[bar]) || 0;
+    const left = Math.max(0, end - now);
+    const uses = Math.max(0, Math.min(BAR_USES, Math.floor((BAR_CAP_MS - left) / BAR_STEP_MS)));
+    return { end, left, uses, nextAt: uses > 0 ? now : end - (BAR_CAP_MS - BAR_STEP_MS) };
   }
   function onMewsResponse(json) {
     const rows = json && Array.isArray(json.rows) ? json.rows : null;
-    if (rows) { const ev = rows.map((r) => ({ id: r.id, body: r.body, kind: r.kind, at: r.at })); noteUses(ev); noteBaitPrices(ev); schedule(); }
+    if (rows) { const ev = rows.map((r) => ({ id: r.id, body: r.body, kind: r.kind, at: r.at })); noteBaitPrices(ev); schedule(); }
   }
 
   // Only a full state is taken (an error reply, e.g. { error }, would otherwise blank everything).
@@ -1506,7 +1492,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.2';
+  const SCRIPT_VERSION = '0.57.3';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -4824,10 +4810,12 @@
   const ITEM_ICONS = {
     tuna: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><ellipse cx="29" cy="11" rx="12" ry="4.2" transform="rotate(-22 29 11)" fill="#8A8F86"/><rect x="10" y="18" width="28" height="20" rx="2" fill="#8A8F86"/><rect x="10" y="26" width="28" height="6" fill="#D9534F"/><path d="M14 29h20" stroke="#E7EDE1" stroke-width="1.4" stroke-linecap="round"/><ellipse cx="24" cy="18" rx="14" ry="4.6" fill="#E7EDE1"/><path d="M15 17.5l4 1M22 16l3 1.5M29 18l4-1M18 20l3-.5" stroke="#8A8F86" stroke-width="1.1" stroke-linecap="round"/><ellipse cx="24" cy="18" rx="14" ry="4.6" fill="none" stroke="#8A8F86" stroke-width="1.4"/><rect x="33" y="5" width="5" height="2.4" rx="1.2" transform="rotate(-22 35.5 6.2)" fill="#E7EDE1"/></svg>',
     catnip: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><ellipse cx="23" cy="39" rx="17" ry="4.2" fill="#E7EDE1"/><ellipse cx="23" cy="38.4" rx="9" ry="2" fill="#8A8F86" opacity=".5"/><path d="M12 20h22v9c0 5-4 8-9 8h-4c-5 0-9-3-9-8Z" fill="#5B605A"/><path d="M34 23c6 0 7 3 6 6s-4 4-7 4" fill="none" stroke="#5B605A" stroke-width="3.2" stroke-linecap="round"/><ellipse cx="23" cy="20" rx="11" ry="3.2" fill="#182316"/><ellipse cx="23" cy="20" rx="6.5" ry="1.6" fill="#E9C46A" opacity=".65"/><path d="M19 14c-2-3 2-4 0-8M26 14c-2-3 2-4 0-8" fill="none" stroke="#8A8F86" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    yarn: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><circle cx="22" cy="25" r="14" fill="#C97B84"/><path d="M10 19c8 2 16 8 21 17M12 31c6-6 14-10 23-10M17 12c2 8 1 18-4 25M27 12c-4 6-6 16-2 26" fill="none" stroke="#8E4A54" stroke-width="1.6" stroke-linecap="round"/><path d="M35 30c4 3 6 7 4 10s-6 2-8 4" fill="none" stroke="#C97B84" stroke-width="2" stroke-linecap="round"/></svg>',
   };
   const CONSUMABLE_FAMILIES = [
-    { label: 'Premium tuna', family: 'tuna', resource: 'energy' },
-    { label: 'Catnip tea', family: 'catnip', resource: 'nerve' },
+    { label: 'Premium tuna', family: 'tuna', resource: 'energy', bar: 'bar:energy' },
+    { label: 'Catnip tea', family: 'catnip', resource: 'nerve', bar: 'bar:nerve' },
+    { label: 'Ball of yarn', family: 'yarn', resource: 'happiness', bar: 'bar:happiness' }, // 0.57.3: shares the new rule
   ];
   // Whiskers & Co. price under each item (user request, 0.38.0). Tuna and catnip change price every hour within a range;
   // the game sends price, range and the next change on every page (`items[]`). Shown at the NORMAL price and range
@@ -4870,21 +4858,15 @@
   function updateConsumablesPill() {
     if (!apiState) { document.querySelector('.msx-consumable')?.remove(); return; }
     const now = Date.now();
-    let anyCapped = false;
-    const uses = loadUses();
-    const cap = apiState.dailyCap || 12;
-    const lastUse = GM_getValue(LAST_USE_KEY, {}) || {};
+    // 0.57.3: per bar (see BAR_STEP_MS): "ready" + how many fit now, or a countdown to when the next one fits.
     const bits = CONSUMABLE_FAMILIES.map((f) => {
-      // The game's cooldown, or 60 minutes from the last use if that's later (the reset can drop the game's one).
-      const expires = Math.max(apiState.cooldowns[f.family] || 0, Number.isFinite(lastUse[f.family]) ? lastUse[f.family] + USE_COOLDOWN_MS : 0);
-      const capped = apiState.usedUp.includes(f.family);
+      const r = barRoom(f.bar, now);
       const full = apiState.caps && apiState.caps[f.resource] != null && apiState[f.resource] >= apiState.caps[f.resource];
-      let text;
-      if (capped) { anyCapped = true; text = 'capped'; }
-      else if (expires && expires > now) text = fmtClock(expires - now);
-      else text = full ? `${f.resource} full` : 'ready';
-      const used = capped ? cap : Math.min(cap, uses[f.family].length); // 0.30.0: uses today out of the daily cap
-      return `<span class="msx-itemcol"><span class="msx-item" title="${f.label}: ${used} of ${cap} used today (resets 00:00 UTC)">${ITEM_ICONS[f.family] || ''}${text} <small class="msx-uses${used >= cap ? ' full' : ''}">${used}/${cap}</small></span>` +
+      const text = r.uses > 0 ? (full ? `${f.resource} full` : 'ready') : fmtClock(r.nextAt - now);
+      const title = `${f.label}: ${r.uses} of ${BAR_USES} can go in now. Each one adds 2 hours to your ${f.resource} cooldown, which can stack up to 24 hours. ` +
+        (r.left > 0 ? `Cooldown now: ${fmtClock(r.left)} (ends ${fmtTime(r.end)}).` : 'No cooldown now.') +
+        (r.uses ? '' : ` The next one fits at ${fmtTime(r.nextAt)}.`);
+      return `<span class="msx-itemcol"><span class="msx-item" title="${escHtml(title)}">${ITEM_ICONS[f.family] || ''}${text} <small class="msx-uses${r.uses ? '' : ' full'}">${r.uses} left</small></span>` +
         `${shopPriceHtml(f)}</span>`;
     });
     let el = document.querySelector('.msx-consumable');
@@ -4897,8 +4879,7 @@
       el.className = 'msx-ticker msx-consumable msx-pill-link';
       if (anchor.classList.contains('msx-ticker')) anchor.after(el); else anchor.parentNode.insertBefore(el, anchor);
     }
-    setTitle(el, 'Premium tuna and Catnip tea: cooldown, uses today and the Whiskers & Co. price now, from the game’s own data');
-    el.classList.toggle('soon', anyCapped);
+    setTitle(el, 'Premium tuna, Catnip tea and Ball of yarn: how many you can use now (each adds 2 h of cooldown, up to 24 h) and the Whiskers & Co. price now, from the game’s own data');
     const html = bits.join('');
     if (el.innerHTML !== html) el.innerHTML = html;
   }
@@ -6593,13 +6574,10 @@
     const regen = Math.floor(((reset - now) / 60000) * rate);
     const keep = max - 1; // the nerve to have at 00:00 UTC
     const spend = Math.max(0, nerve + regen - keep);
-    // Catnip tea: any left today, and when the cooldown lets you (the game's, or 60 minutes from your last use).
-    const cap = apiState.dailyCap || 12;
-    const used = (apiState.usedUp || []).includes('catnip') ? cap : Math.min(cap, loadUses().catnip.length);
-    const lastUse = (GM_getValue(LAST_USE_KEY, {}) || {}).catnip;
-    const ready = Math.max((apiState.cooldowns || {}).catnip || 0, Number.isFinite(lastUse) ? lastUse + USE_COOLDOWN_MS : 0);
-    const teaAt = used < cap ? Math.max(now, ready) : null;
-    return { nerve, max, keep, regen, spend, reset, teaLeft: Math.max(0, cap - used), tea: teaAt == null ? 'none' : teaAt <= now ? 'now' : teaAt < reset ? 'later' : 'after', teaAt };
+    // Catnip tea (0.57.3): how many fit under the 24 h nerve cooldown now, and when the next one fits (barRoom).
+    const r = barRoom('bar:nerve', now);
+    const teaAt = r.nextAt;
+    return { nerve, max, keep, regen, spend, reset, teaLeft: r.uses, teaEnd: r.end, tea: teaAt <= now ? 'now' : teaAt < reset ? 'later' : 'after', teaAt };
   }
   // The cheapest nerve cost on this page: a crime's nerve buttons, or the heists on offer. 1 when unknown.
   function lockCost() {
@@ -6895,11 +6873,11 @@
     if (pageOpen && pageOpen !== currentPath()) pageOpen = null;
     return !!pageOpen;
   };
-  // 🍵 Teas you could still drink before `until` (the reset, or your job's end): any left today, 1 an hour from when
-  // the cooldown lets you. The picker on the cover (0.55.7, user: "you can change the number of teas to whatever number
+  // 🍵 Teas you could still drink before `until` (the reset, or your job's end). 0.57.3: as many as fit under the 24 h
+  // cooldown at `until` (drinking them earlier never fits more), each one 2 h of it. The picker on the cover (0.55.7, user: "you can change the number of teas to whatever number
   // you like that is within how many you can actually take") only changes the sum shown, never the lock.
   let teaPick = null; // null = all of them
-  const teasBefore = (p, until) => (p.teaAt == null || p.teaAt >= until ? 0 : Math.min(p.teaLeft, Math.floor((until - p.teaAt - 1) / USE_COOLDOWN_MS) + 1));
+  const teasBefore = (p, until) => (p.teaAt == null || p.teaAt >= until ? 0 : Math.max(0, Math.min(BAR_USES, Math.floor((BAR_CAP_MS - Math.max(0, p.teaEnd - until)) / BAR_STEP_MS))));
   function jobLocks(covered, best) {
     const want = new Map(covered);
     document.querySelectorAll('article.msx-joblockhost').forEach((c) => {
@@ -6938,7 +6916,7 @@
     const tx = bar.querySelector('.msx-planbar-text');
     if (tx.textContent !== text) tx.textContent = text;
   }
-  const teaLine = (p) => (!p ? '' : p.tea === 'now' ? '🍵 You can drink a Catnip tea now: +10 nerve to spend.'
+  const teaLine = (p) => (!p ? '' : p.tea === 'now' ? `🍵 You can drink ${p.teaLeft} Catnip tea${p.teaLeft === 1 ? '' : 's'} now: +10 nerve each to spend.`
     : p.tea === 'later' ? `🍵 You can drink a Catnip tea at ${fmtTime(p.teaAt)} (before the reset): +10 nerve to spend then.`
       : p.tea === 'after' ? '🍵 Your next Catnip tea is after the reset.' : '🍵 No Catnip tea left today.');
   // Unlock this page: this page only (0.55.7). Turn off for good: to Account → Extra Info with that box highlighted, to
@@ -7058,7 +7036,7 @@
     const pick = cover.querySelector('.msx-teapick');
     const n = p ? teasBefore(p, until) : 0;
     const when = p && p.why === 'job' ? 'before your job ends' : 'before the reset';
-    const head = !p ? '' : n ? `🍵 You can drink ${n} more Catnip tea${n === 1 ? '' : 's'} ${when} (+10 nerve each, 1 an hour${p.tea === 'now' ? ', one now' : `, next at ${fmtTime(p.teaAt)}`}).`
+    const head = !p ? '' : n ? `🍵 You can drink ${n} more Catnip tea${n === 1 ? '' : 's'} ${when} (+10 nerve each, 2 h of cooldown each${p.tea === 'now' ? `, ${p.teaLeft} now` : `, next at ${fmtTime(p.teaAt)}`}).`
       : p.tea === 'none' ? '🍵 No Catnip tea left today.' : `🍵 No Catnip tea ${when} (your next one is at ${fmtTime(p.teaAt)}).`;
     if (txt.textContent !== head) txt.textContent = head;
     if (pick.hidden === !n) pick.hidden = !n;
