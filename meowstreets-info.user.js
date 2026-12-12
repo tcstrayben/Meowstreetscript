@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.5
+// @version      0.57.6
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1218,6 +1218,7 @@
       /* 💸 Pay a cat helper (0.57.0): click a name = pick that cat in the form, click the amount = put it in How much. */
       .msx-payhelp { margin-top:12px; padding-top:10px; border-top:1px solid rgba(141,146,137,.3); font-size:13px; }
       .msx-payhelp h4 { margin:0 0 4px; font-size:14px; }
+      .msx-payhelp h4.msx-ph-sup { margin-top:12px; }
       .msx-payhelp .msx-ph-k { margin:8px 0 3px; font-weight:700; }
       .msx-payhelp .msx-ph-row { display:flex; align-items:center; gap:8px; padding:2px 0; }
       .msx-payhelp button { font:inherit; cursor:pointer; padding:4px 10px; border-radius:8px; border:1px solid rgba(141,146,137,.5); background:transparent; color:inherit; }
@@ -1490,13 +1491,21 @@
   // nothing of them from anyone else. Crew 2 (ours) alone has the crew features (chain, jobs, heists, contracts, treasury, deposits). Each message carries your
   // cat id from the game's own data: the bot checks it is on that crew's live member list.
   const SHARE_CREW_ID = 2;
+  // 🆕 Our crews (0.57.6, user 2026-12-12: the second crew needs the crew features too, "crew specific and separate from
+  // each other"): the bot names every crew it serves on the stock pool reply (every 5 min while sharing is on), so a new
+  // crew needs no script update. Our first crew is always one of them. What the bot sends back for a crew is saved
+  // with that crew's id and shown only while you're in it (a cat moving crews never sees the old crew's lists).
+  const OWN_CREWS_KEY = 'ms_own_crews_v1';
+  const ownCrewIds = () => { const l = GM_getValue(OWN_CREWS_KEY, null); return [SHARE_CREW_ID, ...(Array.isArray(l) ? l.map(Number).filter(Number.isInteger) : [])]; };
+  const myCrewId = () => (apiState && apiState.crew ? apiState.crew.id : null);
+  const forMyCrew = (v) => (v && (v.crew != null ? v.crew === myCrewId() : myCrewId() === SHARE_CREW_ID) ? v : null); // saved before 0.57.6: our first crew's
   const ALLIANCE_CREW_IDS = [2, 3, 4, 10, 11, 13]; // The Purrfessionals, Cats With Attitude, The Church of Meowology (joined 2026-11-12), The Meowfia Cat$, Night Watch, Voidclan (0.55.8)
   const inShareCrew = () => !!(apiState && apiState.crew && ALLIANCE_CREW_IDS.includes(apiState.crew.id));
-  const inOwnCrew = () => !!(apiState && apiState.crew && apiState.crew.id === SHARE_CREW_ID);
+  const inOwnCrew = () => !!(apiState && apiState.crew && ownCrewIds().includes(apiState.crew.id));
   // 💰 Contract pay is our crew's only (user 2026-12-08: "does this crew contract payout thing show up for people outside my
   // crew? Cause it shouldnt"): the bot sends it to our crew only, and what this browser kept is shown only while in it
   // (a cat that left mid-week would otherwise see our cut and paid list on its new crew's contracts).
-  const contractPayCfg = () => (inOwnCrew() ? GM_getValue(CONTRACT_CUT_KEY, null) : null);
+  const contractPayCfg = () => (inOwnCrew() ? forMyCrew(GM_getValue(CONTRACT_CUT_KEY, null)) : null);
   // ✅ Verify first (0.50.0, user request 2026-11-14: "verify with api is first step to access data sharing"). The
   // player pastes a Public key on the Account page; the script asks the game what kind of key it is (straight to
   // meowstreets.com) and refuses Self and Crew keys without sending them anywhere. A Public key goes once to the server,
@@ -1507,7 +1516,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.5';
+  const SCRIPT_VERSION = '0.57.6';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1634,7 +1643,7 @@
             skipCrew: Array.isArray(j.contractPay.skipCrew) ? j.contractPay.skipCrew.map(Number).filter(Number.isFinite) : [],
             even: j.contractPay.even && typeof j.contractPay.even === 'object' ? j.contractPay.even : {},
             recv: j.contractPay.recv && typeof j.contractPay.recv === 'object' ? j.contractPay.recv : {},
-            owe: Array.isArray(j.contractPay.owe) ? j.contractPay.owe : [], at: Date.now() });
+            owe: Array.isArray(j.contractPay.owe) ? j.contractPay.owe : [], crew: body.crew && Number.isInteger(body.crew.id) ? body.crew.id : myCrewId(), at: Date.now() });
           schedule();
         }
         // 🧰 The crew's jobs now (0.56.3): running from the official API desk, recruiting from the crew's scripts.
@@ -1647,7 +1656,9 @@
         if (j && j.supplies && typeof j.supplies === 'object') {
           const sp = j.supplies, pos = (x) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : null);
           const gap = Array.isArray(sp.gap) && pos(sp.gap[0]) && pos(sp.gap[1]) ? [pos(sp.gap[0]), pos(sp.gap[1])] : null;
-          GM_setValue(SUPPLIES_BOT_KEY, { to: pos(sp.to), gap, gaps: pos(sp.gaps) || 0, perPage: pos(sp.perPage), at: Date.now() });
+          // owe (0.57.6): [catId, name, amount, deposits] owed for approved supply deposits, for the 💸 Pay a cat helper.
+          const owe = Array.isArray(sp.owe) ? sp.owe.filter((x) => Array.isArray(x) && Number.isInteger(Number(x[0])) && typeof x[1] === 'string' && pos(x[2])).map((x) => [Number(x[0]), x[1], Number(x[2]), Number(x[3]) || 1]) : [];
+          GM_setValue(SUPPLIES_BOT_KEY, { to: pos(sp.to), gap, gaps: pos(sp.gaps) || 0, perPage: pos(sp.perPage), owe, crew: body.crew && Number.isInteger(body.crew.id) ? body.crew.id : myCrewId(), at: Date.now() });
           ensureSuppliesNote();
         }
         if (done) done(j || { ok: false, error: 'bad reply (' + r.status + ')' });
@@ -1716,6 +1727,11 @@
         let j = null;
         try { j = botJson(r); } catch (e) { return; }
         if (!j || !j.ok) return;
+        // 🆕 Every crew the bot serves (0.57.6): which crews have the crew features.
+        if (Array.isArray(j.crews)) {
+          const ids = j.crews.map(Number).filter(Number.isInteger).slice(0, 20);
+          if (JSON.stringify(ids) !== JSON.stringify(GM_getValue(OWN_CREWS_KEY, null))) { GM_setValue(OWN_CREWS_KEY, ids); schedule(); shareCrew(); } // a crew just added: send now
+        }
         const db = loadDb();
         // Mark what was sent, so it isn't sent again.
         const sent = new Set(out.map((e) => e[0] + ':' + e[1]));
@@ -3594,7 +3610,7 @@
   // time (row ids are game-wide): the bot's newest gap and when it last saw every row, plus pages this script has
   // seen but the bot hasn't confirmed yet. No requests of its own: it only reads what the bot's reply said.
   function suppliesNoteText(now) {
-    const b = GM_getValue(SUPPLIES_BOT_KEY, null);
+    const b = forMyCrew(GM_getValue(SUPPLIES_BOT_KEY, null));
     const s = GM_getValue(SUPPLIES_KEY, null) || {};
     if (!b || !b.to) return { ok: false, t: '📭 Supplies log: nothing read yet. Open the Supplies tab so the bot can see who put in and used what.' };
     const page = b.perPage || 10 * 3600000;
@@ -3695,7 +3711,9 @@
   // One click = one action: a name click picks that cat in the game's form, an amount click puts the amount in How
   // much. The script NEVER presses Pay (the user reports Oran said one click per action is fine, 2026-12-08).
   // Who is still owed comes from the crew bot across every kept week (the game swaps contracts at the week end, just
-  // when payouts happen). Our crew only, and only where the game shows the Pay a cat form.
+  // when payouts happen). Our crews only (each its own lists), and only where the game shows the Pay a cat form.
+  // 📦 Supplies owed (0.57.6, user 2026-12-12: "money owing for supplies deposits also be a section on pay a cat"): one
+  // row per cat with everything owed for approved deposits; the bot ticks it off when it sees that exact payment.
   const PAY_SENT_KEY = 'ms_pay_sent_v1'; // { 'ends:cid:catId': at } Pay pressed for that row: greyed until the bot sees it
   const PAY_SENT_MS = 15 * 60000; // not seen by the bot in 15 min (a cancelled payment?): the row comes back
   let payPick = null; // the row clicked last: { key, name, owed }
@@ -3755,37 +3773,45 @@
     let box = sec && sec.querySelector(':scope > .msx-payhelp');
     if (!sec || !cfg) { document.querySelectorAll('.msx-payhelp').forEach((b) => b.remove()); return; }
     const owe = Array.isArray(cfg.owe) ? cfg.owe : [];
+    const sup = forMyCrew(GM_getValue(SUPPLIES_BOT_KEY, null));
+    const supOwe = sup && Array.isArray(sup.owe) ? sup.owe : [];
     const sent = paySent();
     const picked = payFormChecked(sec);
-    const sig = JSON.stringify([owe, Object.keys(sent), picked, payMsg, sec.querySelectorAll('.tf-pick button.tf-pk').length]);
+    const sig = JSON.stringify([owe, supOwe, Object.keys(sent), picked, payMsg, sec.querySelectorAll('.tf-pick button.tf-pk').length]);
     if (box && box.dataset.sig === sig) return;
     if (!box) { box = document.createElement('div'); box.className = 'msx-payhelp'; box.addEventListener('click', payHelpClick); sec.appendChild(box); }
     box.dataset.sig = sig;
     box.textContent = '';
     const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; box.appendChild(x); return x; };
+    let total = 0;
+    // One clickable row: name (picks the cat in the form) + amount (fills How much); greyed once Pay was pressed for it.
+    const addRow = (key, name, owed, extra) => {
+      const done = !!sent[key];
+      if (!done) total += Number(owed) || 0;
+      const row = el('div', 'msx-ph-row' + (picked === payName(name) ? ' on' : '') + (done ? ' sent' : ''));
+      Object.assign(row.dataset, { key, name, owed: String(owed) });
+      const inForm = !!payFormButton(sec, name);
+      const a = document.createElement('button'); a.type = 'button'; a.className = 'msx-ph-cat'; a.dataset.act = 'pick';
+      a.textContent = (inForm ? '' : '⚠️ ') + name;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'msx-ph-amt'; b.dataset.act = 'fill';
+      b.textContent = '$' + n0(owed);
+      row.append(a, b);
+      const note = done ? '⏳ Pay pressed, waiting for the bot' : extra;
+      if (note) { const n = document.createElement('span'); n.className = 'msx-ph-note'; n.textContent = note; row.appendChild(n); }
+    };
     el('h4', '', '💸 Contract pay owed');
     el('div', 'msx-ph-note', 'Click a name to pick that cat in the form, then click the amount to put it in How much. You press Pay. Paid ones drop off once the bot sees the payment.');
-    if (!owe.length) { el('div', 'msx-ph-k', 'Nobody is owed contract pay right now ✅'); return; }
-    let total = 0;
+    if (!owe.length) el('div', 'msx-ph-k', 'Nobody is owed contract pay right now ✅');
     owe.forEach((c) => {
       if (!c || !Array.isArray(c.cats)) return;
       const day = new Date(Number(c.ends) - 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
       el('div', 'msx-ph-k', `${c.name} · week to ${day}`);
-      c.cats.forEach(([id, name, owed]) => {
-        const key = `${c.ends}:${c.cid}:${id}`;
-        const done = !!sent[key];
-        if (!done) total += Number(owed) || 0;
-        const row = el('div', 'msx-ph-row' + (picked === payName(name) ? ' on' : '') + (done ? ' sent' : ''));
-        Object.assign(row.dataset, { key, name, owed: String(owed) });
-        const inForm = !!payFormButton(sec, name);
-        const a = document.createElement('button'); a.type = 'button'; a.className = 'msx-ph-cat'; a.dataset.act = 'pick';
-        a.textContent = (inForm ? '' : '⚠️ ') + name;
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'msx-ph-amt'; b.dataset.act = 'fill';
-        b.textContent = '$' + n0(owed);
-        row.append(a, b);
-        if (done) { const n = document.createElement('span'); n.className = 'msx-ph-note'; n.textContent = '⏳ Pay pressed, waiting for the bot'; row.appendChild(n); }
-      });
+      c.cats.forEach(([id, name, owed]) => addRow(`${c.ends}:${c.cid}:${id}`, name, owed));
     });
+    el('h4', 'msx-ph-sup', '📦 Supplies owed');
+    if (!supOwe.length) el('div', 'msx-ph-k', 'Nobody is owed for supplies right now ✅');
+    // The key carries the amount: a newly approved deposit changes it, so the row comes back to pay the rest.
+    supOwe.forEach(([id, name, owed, n]) => addRow(`sup:${myCrewId()}:${id}:${owed}`, name, owed, `${n} deposit${n === 1 ? '' : 's'}`));
     el('div', 'msx-ph-note', `Still to pay: $${n0(total)}`);
     if (payMsg) el('div', 'msx-ph-note msx-ph-warn', payMsg);
   }
