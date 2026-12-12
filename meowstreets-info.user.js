@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.6
+// @version      0.57.7
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -877,6 +877,8 @@
         color:var(--ms-bone, #e7ede1); background:rgba(0,0,0,.25); border:1px solid var(--ms-line-strong, rgba(231,237,225,.3)); }
       .msx-heatlock button:hover { border-color:var(--ms-lime, #b4df87); }
       button.msx-heat-locked { opacity:.4; cursor:not-allowed !important; }
+      #msx-crimecoach { margin-top:14px; padding:10px 12px; border-radius:10px; background:rgba(123,216,143,.12); border:1px solid rgba(123,216,143,.4); font-size:13px; line-height:1.45; }
+      #msx-crimecoach button { font:inherit; font-size:12px; cursor:pointer; margin-left:6px; padding:2px 8px; border-radius:8px; border:1px solid rgba(141,146,137,.5); background:transparent; color:inherit; }
       #msx-crimetable { margin-top:14px; padding:10px 12px; border-radius:10px; background:rgba(0,0,0,.28); font-size:12.5px; max-width:100%; box-sizing:border-box; overflow-x:auto; }
       #msx-crimetable h3 { margin:0 0 6px; font-size:14px; }
       #msx-crimetable table { border-collapse:collapse; width:100%; }
@@ -1516,7 +1518,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.6';
+  const SCRIPT_VERSION = '0.57.7';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1605,6 +1607,9 @@
     // This week's contract rewards from Crew → Contracts (0.44.1, user request), for the bot's 💰 Contract pay.
     const pay = contractPayForBot();
     if (pay) body.contractPay = pay;
+    // 🧭 Your own crime record and crime coach summary (0.57.7), for the bot's Crime coach report.
+    const cc = crimeCoachForBot();
+    if (cc) body.crimeCoach = cc;
     // Treasury payments to members from the Crew page (0.44.3), so the bot can tick contract pay off by itself.
     // Finished chains and your recent heist results (0.49.5), only once you have opened those histories.
     Object.assign(body, historyForBot());
@@ -2932,6 +2937,138 @@
     if (tbody.dataset.html !== html) { tbody.innerHTML = html; tbody.dataset.html = html; }
   }
 
+  // ─── 🧭 Crime coach (0.57.7, user 2026-12-12: "If somebody who has a higher level crime available is still doing
+  // something lower we should warn them ... you could be working towards a better crime getting more XP/$ per nerve,
+  // levelling faster"; "Technically its never better over the long term") ───
+  // Your own attempts per crime (the game's `crimes[].attempts`, fails included) are noted once per UTC day, so the
+  // nerve each crime took over the last 7 days = attempts since then × its nerve. The best crime for you is the one
+  // with the most XP per nerve once both are at the same mastery (mastery adds +1 odds and +2.5% pay a level, no XP,
+  // and stops at 20, so the higher crime always wins in the end). The week-ahead figures (your own week of crime
+  // nerve, mastery growing as you go) only say how soon the switch pays back and what it's worth. No hint while the
+  // crime you do counts for a running crew contract, or you said you're doing it on purpose (7 days); a crime at 80+
+  // heat is never the one suggested. The summary goes to the crew bot with crew sharing (🧭 Crime coach for leaders).
+  const CRIME_DAYS_KEY = 'ms_crime_days_v1'; // { utcDay: { crimeId: attempts } } first reading of each day, 8 days
+  const COACH_SNOOZE_KEY = 'ms_coach_snooze_v1'; // { crimeId: until } "I'm doing this on purpose"
+  const COACH_SNOOZE_MS = 7 * 86400000;
+  const COACH_MOSTLY = 50; // % of your crime nerve on one crime
+  const COACH_BETTER = 1.25; // the better crime: at least 25% more XP per nerve in the long run
+  const COACH_MIN_NERVE = 100; // less crime nerve than this in the window: too little to say
+  const dayUtc = (t) => Math.floor(t / 86400000);
+  let crimeDaysAt = 0;
+  function trackCrimeDays() {
+    if (!apiState || !apiState.crimes || apiState.at === crimeDaysAt) return;
+    crimeDaysAt = apiState.at;
+    const d = GM_getValue(CRIME_DAYS_KEY, null) || {};
+    const today = dayUtc(Date.now());
+    const row = d[today] || {};
+    let changed = !d[today];
+    Object.values(apiState.crimes).forEach((c) => { if (c && c.id && Number.isFinite(c.attempts) && row[c.id] == null) { row[c.id] = c.attempts; changed = true; } });
+    if (!changed) return;
+    d[today] = row;
+    Object.keys(d).forEach((k) => { if (Number(k) < today - 8) delete d[k]; });
+    GM_setValue(CRIME_DAYS_KEY, d);
+  }
+  // Nerve spent along the way at one crime from mastery L (successes s now): odds +1 a level up to the job's ceiling,
+  // pay +2.5% a level, XP the same. Returns what `nerve` buys, and (with `target`) the nerve until its XP per nerve
+  // reaches `target`.
+  function crimeRamp(r, nerve, target) {
+    let l = r.L, s = r.s, used = 0, xp = 0, cash = 0, pass = null;
+    for (let guard = 0; guard < 40; guard++) {
+      const p = Math.min(r.ceil, r.odds + (l - r.L)) / 100;
+      const perN = p / r.cost; // successes per nerve
+      if (target != null && pass == null && perN * r.xpS >= target) pass = used;
+      if (used >= nerve && (target == null || pass != null)) break;
+      const toLevel = l < MASTERY_MAX ? Math.max(0, masteryAt(l + 1) - s) / perN : Infinity;
+      const room = used < nerve ? nerve - used : Infinity; // past the budget: only looking for `pass`
+      const step = Math.min(room, toLevel);
+      if (!Number.isFinite(step)) break;
+      if (used < nerve) { const k = Math.min(step, nerve - used); xp += k * perN * r.xpS; cash += k * perN * r.payS * (1 + 0.025 * l) / (1 + 0.025 * r.L); }
+      used += step; s += step * perN;
+      if (step === toLevel) l++;
+    }
+    return { xp, cash, pass };
+  }
+  function crimeCoach(now = Date.now()) {
+    const street = apiState && apiState.street;
+    if (!street || !apiState.crimes) return null;
+    const d = GM_getValue(CRIME_DAYS_KEY, null) || {};
+    const today = dayUtc(now);
+    const days = Object.keys(d).map(Number).filter((k) => k >= today - 6).sort((a, b) => a - b);
+    if (!days.length) return null;
+    const startOf = (id) => { for (const k of days) if (d[k][id] != null) return d[k][id]; return null; };
+    const rows = street.crimes.filter((c) => c.state !== 'locked').map((c) => {
+      const api = apiState.crimes[norm(c.name)];
+      if (!api) return null;
+      let best = null;
+      c.places.filter((pl) => pl.open !== false).forEach((pl) => { const v = placeValue(c, pl, api); if (v && v.act.xp > 0 && (!best || v.xp > best.xp)) best = v; });
+      if (!best) return null;
+      const L = Number.isInteger(api.masteryLevel) ? api.masteryLevel : 0;
+      const odds = Number.isFinite(best.odds) ? best.odds : Number.isFinite(c.chance) ? c.chance : null;
+      if (odds == null) return null;
+      const ceil = Number.isFinite(api.ceiling) ? api.ceiling : 95;
+      const r = { id: c.id, name: c.name, L, s: Number.isFinite(api.successes) ? api.successes : masteryAt(L), odds, ceil, cost: best.act.cost,
+        xpS: best.act.xp, payS: best.cash * best.act.cost, hot: !!(api.hot || (Number.isFinite(api.heat) && api.heat >= HOT_HEAT)) };
+      r.now = (r.odds / 100) * r.xpS / r.cost;
+      r.long = (Math.min(ceil, odds + (MASTERY_MAX - L)) / 100) * r.xpS / r.cost;
+      const start = startOf(c.id);
+      r.nerve = start != null && Number.isFinite(api.attempts) ? Math.max(0, api.attempts - start) * (Number(c.cost) > 0 ? Number(c.cost) : r.cost) : 0;
+      return r;
+    }).filter(Boolean);
+    const total = rows.reduce((t, r) => t + r.nerve, 0);
+    if (total < COACH_MIN_NERVE) return null;
+    const main = rows.reduce((m, r) => (r.nerve > (m ? m.nerve : 0) ? r : m), null);
+    const best = rows.filter((r) => !r.hot).reduce((m, r) => (!m || r.long > m.long ? r : m), null);
+    const span = today - days[0] + 1;
+    const week = Math.round(total * 7 / span); // your own week of crime nerve
+    const out = { main: { id: main.id, name: main.name, share: Math.round(100 * main.nerve / total), level: main.L }, nerve: Math.round(total), days: span, week };
+    if (!best || best === main || best.long < main.long * COACH_BETTER) return { ...out, best: null };
+    const a = crimeRamp(main, week), b = crimeRamp(best, week, main.now);
+    const ct = contractForCrime(main.id);
+    const sn = GM_getValue(COACH_SNOOZE_KEY, null) || {};
+    return {
+      ...out, best: { id: best.id, name: best.name, level: best.L, odds: best.odds },
+      gainXp: Math.round(b.xp - a.xp), gainCash: Math.round(b.cash - a.cash), pass: b.pass == null ? null : Math.round(b.pass),
+      jail: best.odds < main.odds - 10, // lower odds at first: more failures, so more jail
+      why: ct ? 'contract' : sn[main.id] > now ? 'purpose' : null,
+    };
+  }
+  function crimeCoachClick(e) {
+    const b = e.target.closest && e.target.closest('#msx-crimecoach button[data-snooze]');
+    if (!b) return;
+    const sn = GM_getValue(COACH_SNOOZE_KEY, null) || {};
+    Object.keys(sn).forEach((k) => { if (!(sn[k] > Date.now())) delete sn[k]; });
+    sn[b.dataset.snooze] = Date.now() + COACH_SNOOZE_MS;
+    GM_setValue(COACH_SNOOZE_KEY, sn);
+    drawCrimeCoach();
+  }
+  function drawCrimeCoach() {
+    const table = isCrimesPage() && document.getElementById('msx-crimetable');
+    let box = document.getElementById('msx-crimecoach');
+    const c = table ? crimeCoach() : null;
+    if (!c || !c.best || c.why || c.main.share < COACH_MOSTLY) { if (box) box.remove(); return; }
+    const perDay = c.week / 7;
+    const passTxt = c.pass == null ? '' : c.pass <= 0 ? ' It already gives you more XP per nerve today.'
+      : ` It passes ${c.main.name} after about ${fmtInt(Math.round(c.pass / 10) * 10)} nerve${perDay > 0 ? ` (${c.pass / perDay < 1.5 ? 'about a day' : `about ${Math.round(c.pass / perDay)} days`} of your crimes)` : ''}.`;
+    const html = `<b>🧭 ${c.main.share}% of your crime nerve ${c.days >= 7 ? 'this week' : c.days > 1 ? `these ${c.days} days` : 'today'} went to ${escHtml(c.main.name)}.</b> ` +
+      `${escHtml(c.best.name)} is better for you in the long run: more XP per nerve, so you level faster.${escHtml(passTxt)} ` +
+      (c.gainXp >= 0 ? `Over a week of your crimes: <b>+${fmtInt(c.gainXp)} XP</b>` : `The first week of your crimes gives <b>${fmtInt(-c.gainXp)} less XP</b> while its mastery grows, then it pulls ahead`) +
+      ` and <b>${c.gainCash >= 0 ? '+' : '−'}${fmtMoney(Math.abs(c.gainCash))}</b>.` +
+      (c.jail ? ' <small>Its odds start lower, so expect a little more jail at first.</small>' : '') +
+      ` <button type="button" data-snooze="${escHtml(c.main.id)}" title="Hides this for 7 days, e.g. while you work on its mastery">I'm doing this on purpose</button>`;
+    if (!box) { box = document.createElement('div'); box.id = 'msx-crimecoach'; box.addEventListener('click', crimeCoachClick); }
+    if (table.previousElementSibling !== box) table.before(box);
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  }
+  // For the crew bot (🧭 Crime coach): the summary above and your own attempts / successes / mastery per crime.
+  function crimeCoachForBot() {
+    if (!apiState || !apiState.crimes) return null;
+    const rec = Object.values(apiState.crimes).filter((c) => c && c.id && Number.isFinite(c.attempts) && Number.isFinite(c.successes))
+      .map((c) => [c.id, c.attempts, c.successes, Number.isInteger(c.masteryLevel) ? c.masteryLevel : null]);
+    if (!rec.length) return null;
+    const c = crimeCoach();
+    return { rec, ...(c ? { coach: c } : {}) };
+  }
+
   // One job's page: pay and XP per nerve under the dock's numbers, the success %, the crew contract line and the heat lock.
   function drawCrimeDock() {
     const id = crimePageId();
@@ -2946,7 +3083,8 @@
     const costM = (dock.querySelector('button.cs-go.is-main .cs-go-cost')?.textContent || '').match(/(\d+)\s*nerve/);
     const cost = costM ? Number(costM[1]) : NaN;
     // The picked place's odds, as the dock shows them ("98%"): what the game rolls there.
-    const oddsDd = quote && [...quote.querySelectorAll('div')].find((d) => /^Odds$/i.test(d.querySelector('dt')?.textContent.trim() || ''));
+    // "Odds" until the crime rework (build 2026-12-12), "Success" (div.is-odds) since.
+    const oddsDd = quote && (quote.querySelector('div.is-odds') || [...quote.querySelectorAll('div')].find((d) => /^(Odds|Success)$/i.test(d.querySelector('dt')?.textContent.trim() || '')));
     const oddsM = oddsDd && (oddsDd.querySelector('dd')?.textContent || '').match(/(\d+)\s*%/);
     const api = crime && apiState.crimes[norm(crime.name)];
     const odds = oddsM ? Number(oddsM[1]) : api && Number.isFinite(api.chance) ? api.chance : NaN;
@@ -6538,9 +6676,10 @@
   // A job's page: "🔓 Found by the alliance: …" under the rung line while it shows one you haven't reached, and the same
   // text on each such peg's tooltip.
   function drawRungTips() {
+    drawRungTipsCard();
     const id = crimePageId();
     const climb = id && document.querySelector('.cs-climb');
-    let tip = document.querySelector('.msx-rungtip');
+    let tip = document.querySelector('.msx-rungtip:not(.msx-rungtip-card)'); // the old ladder's one tip, not the card's
     const pool = (climb && sharingOn() && (GM_getValue(RUNG_POOL_KEY, null) || {})[id]) || null;
     if (!pool) { if (tip) tip.remove(); return; }
     const c = streetCrime(id);
@@ -6561,6 +6700,28 @@
     const txt = `🔓 Found by a script user: ${known.text}`;
     if (tip.textContent !== txt) tip.textContent = txt;
     setTitle(tip, 'What this unlock does, from a script user who has reached it (sharing). The game only shows it once you get there.');
+  }
+
+  // The crime rework (game build 2026-12-12, API log "Crimes"): the ladder became a "Mastery and record" card
+  // (ol.mr-rungs > li.mr-rung, is-got / is-next, the level in span.mr-badge and small.mr-at "Lv 10"); an unlock not
+  // reached shows only its name. Under each such name: the text a script user found (sharing on), all at once.
+  function drawRungTipsCard() {
+    const id = crimePageId();
+    const list = id ? [...document.querySelectorAll('ol.mr-rungs > li.mr-rung')] : [];
+    const pool = (list.length && sharingOn() && (GM_getValue(RUNG_POOL_KEY, null) || {})[id]) || null;
+    const c = pool ? streetCrime(id) : null;
+    const got = new Set(((c && c.rungs) || []).filter((r) => r.got).map((r) => r.at));
+    list.forEach((li) => {
+      const body = li.querySelector('.mr-rung-body');
+      let tip = body && body.querySelector('.msx-rungtip-card');
+      const at = Number(((li.querySelector('.mr-badge') || {}).textContent || '').trim()) || Number((((li.querySelector('.mr-at') || {}).textContent || '').match(/(\d+)/) || [])[1]) || null;
+      const known = pool && body && at && !li.classList.contains('is-got') && !got.has(at) && !body.querySelector('p:not(.msx-rungtip)') && pool[at];
+      if (!known) { if (tip) tip.remove(); return; }
+      if (!tip) { tip = document.createElement('p'); tip.className = 'msx-rungtip msx-rungtip-card'; body.appendChild(tip); }
+      const txt = `🔓 Found by a script user: ${known.text}`;
+      if (tip.textContent !== txt) tip.textContent = txt;
+      setTitle(tip, 'What this unlock does, from a script user who has reached it (sharing). The game only shows it once you get there.');
+    });
   }
 
   // ─── Purrgatory: who is ours (0.49.9, user request) ───
@@ -7397,7 +7558,9 @@
       // The rebuilt Crimes pages (0.33.0): overview table, per-nerve line and the locks on each job's page.
       const onCrimes = isCrimesPage() || !!crimePageId();
       trackMastery(); // mastery lost to failed jobs (0.50.2): compared reading to reading, every page
+      trackCrimeDays(); // 🧭 your attempts per crime, first reading of each UTC day (0.57.7)
       drawCrimeTable();
+      drawCrimeCoach(); // 🧭 above the table (0.57.7)
       if (onCrimes) drawCrimeDock();
       syncRungs(); // mastery unlocks: at most every 30 minutes unless yours changed, sharing on only
       syncAlley(); // 🐱 companion alley to the bot: when it changes or every 6 hours, sharing on only
