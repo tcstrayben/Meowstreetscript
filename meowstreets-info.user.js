@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.3
+// @version      0.57.5
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -333,11 +333,21 @@
       }
       if (raw.heistQuote && Array.isArray(raw.heistQuote.targets)) {
         out.heists = raw.heistQuote.targets.map((t) => ({
-          name: t.name, short: t.short, badge: t.badge, tier: t.tier, minLevel: heistMinLevelByTier[t.tier] != null ? heistMinLevelByTier[t.tier] : null,
+          name: t.name, short: t.short, place: t.place, badge: t.badge, tier: t.tier, minLevel: heistMinLevelByTier[t.tier] != null ? heistMinLevelByTier[t.tier] : null,
           stake: t.stake, profit: t.profit, failReturn: t.failReturn,
           chance: t.baseChance, maxChance: t.maxChance, bestChance: t.bestChance, duration: t.duration,
           minMembers: t.minMembers, energy: t.energy, nerve: t.nerve, kitCost: t.kitCost,
+          xp: Number.isFinite(t.xp) ? t.xp : null, // public heists (game build 20261211T220849Z): each job has its own win XP
         }));
+        // Public heists (0.57.4): odds = base + skillWeight x the clowder's average role skill + threeMemberBonus when
+        // every seat is filled, between minChance and the job's own maxChance (checked against the page: Moon Pearl 18 +
+        // 0.45 x 100 = 63%; Midnight vault 69% -> 80% when a skill-100 cat takes the last seat). yourSkill is your role
+        // skill (0-100) for each role; the best one is used for "a clowder as strong as you".
+        const r = raw.heistRules;
+        if (r && Number.isFinite(r.skillWeight)) {
+          const sk = raw.heistQuote.yourSkill && typeof raw.heistQuote.yourSkill === 'object' ? Object.values(raw.heistQuote.yourSkill).filter(Number.isFinite) : [];
+          out.heistOdds = { weight: r.skillWeight, bonus: Number(r.threeMemberBonus) || 0, min: Number(r.minChance) || 0, skill: sk.length ? Math.max(...sk) : null };
+        }
       }
       if (Array.isArray(raw.crewJobTiers)) {
         // 📜 Every rule of every job type as the game sends it (0.56.1): numbers, text and the role list only. The crew
@@ -354,7 +364,7 @@
           oneAtATime: !!t.oneAtATime, roleCap: t.roleCap, statPer: Number.isFinite(t.statPer) && t.statPer > 0 ? t.statPer : null,
         }));
       }
-      if (raw.heistRules) out.heistXp = { success: raw.heistRules.successXp, fail: raw.heistRules.failureXp };
+      if (raw.heistRules) out.heistXp = { success: raw.heistRules.successXp, fail: raw.heistRules.failureXp }; // successXp gone since public heists: t.xp
       // The crew jobs / heists you are actually in right now, not just the reference lists above. A player can
       // be a member of more than one at once (e.g. already running one job while a seat is reserved in a second
       // one still recruiting), so these are arrays, not a single job -- the Discord panel below lets you switch
@@ -449,7 +459,7 @@
         }
         out.myHeists = mineHeists.map((h) => ({
           id: h.id, name: h.targetName || h.name || null, tier: h.tier, minLevel: heistMinLevelByTier[h.tier] != null ? heistMinLevelByTier[h.tier] : null,
-          status: h.status, endsAt: h.ends_at || null, chance: h.chance, stake: h.stake, profit: h.profit, failReturn: h.failReturn,
+          status: h.status, endsAt: h.ends_at || null, chance: h.chance, previewChance: Number.isFinite(h.previewChance) ? h.previewChance : null, stake: h.stake, profit: h.profit, failReturn: h.failReturn,
           // Heists carry no seat count of their own; it's the game-wide heistRules.maxMembers (3). expires_at = when
           // recruiting closes (API log 2026-10-08).
           minMembers: h.minMembers, maxMembers: h.maxMembers || (raw.heistRules && raw.heistRules.maxMembers) || null, energy: h.energy, nerve: h.nerve,
@@ -767,7 +777,9 @@
     const end = Number(cds[bar]) || 0;
     const left = Math.max(0, end - now);
     const uses = Math.max(0, Math.min(BAR_USES, Math.floor((BAR_CAP_MS - left) / BAR_STEP_MS)));
-    return { end, left, uses, nextAt: uses > 0 ? now : end - (BAR_CAP_MS - BAR_STEP_MS) };
+    // moreAt (0.57.5): when one more than `uses` fits (the cooldown has dropped another 2 h); null when all 12 fit.
+    const moreAt = uses >= BAR_USES ? null : end - (BAR_CAP_MS - BAR_STEP_MS * (uses + 1));
+    return { end, left, uses, nextAt: uses > 0 ? now : end - (BAR_CAP_MS - BAR_STEP_MS), moreAt };
   }
   function onMewsResponse(json) {
     const rows = json && Array.isArray(json.rows) ? json.rows : null;
@@ -992,10 +1004,13 @@
       .msx-clock-row { margin:2px 0 6px; text-align:center; font-size:11px; color:var(--ms-smoke, #8d9289); font-variant-numeric:tabular-nums; white-space:nowrap; cursor:default; }
       a.msx-pill-link { text-decoration:none; color:var(--ms-bone, #e7ede1); cursor:pointer; }
       a.msx-pill-link:hover { border-color:var(--ms-lime, #b4df87); }
-      .msx-consumable { flex-wrap:wrap; row-gap:4px; }
-      .msx-consumable .msx-item { display:inline-flex; align-items:center; gap:4px; }
-      .msx-consumable .msx-itemcol { display:inline-flex; flex-direction:column; gap:2px; }
-      .msx-consumable .msx-itemcol:not(:last-child) { margin-right:14px; }
+      .msx-consumable { flex-direction:column; align-items:stretch; row-gap:5px; }
+      .msx-consumable .msx-item { display:flex; align-items:center; gap:4px; font-variant-numeric:tabular-nums; }
+      .msx-consumable .msx-itemcol { display:flex; flex-direction:column; gap:1px; }
+      .msx-consumable .msx-cdname { font-weight:600; }
+      .msx-consumable .msx-uses { margin-left:auto; }
+      .msx-consumable .msx-cdnext { display:flex; align-items:center; gap:8px; padding-left:20px; flex-wrap:wrap; }
+      .msx-consumable .msx-cdnext > small { color:var(--ms-smoke, #8d9289); font-size:10.5px; }
       .msx-shopprice { display:inline-flex; align-items:center; gap:4px; font-size:11px; }
       .msx-shopprice small { color:var(--ms-smoke, #8d9289); font-size:10px; }
       .msx-shopprice.old { opacity:.55; }
@@ -1492,7 +1507,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.3';
+  const SCRIPT_VERSION = '0.57.5';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1569,6 +1584,7 @@
         members: (h.members || []).map((m) => ({ role: m.role, name: m.name })),
         minMembers: h.minMembers, maxMembers: h.maxMembers, endsAt: h.endsAt, expiresAt: h.expiresAt,
         stake: h.stake, profit: h.profit, failReturn: h.failReturn, chance: h.chance, energy: h.energy, nerve: h.nerve,
+        previewChance: h.previewChance, // 0.57.4: the game's "odds now" while a public heist is still recruiting
       }));
       body.heistsDone = apiState.heistsDone;
       if (apiState.heistRoles) body.heistRoles = apiState.heistRoles;
@@ -4813,10 +4829,13 @@
     yarn: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><circle cx="22" cy="25" r="14" fill="#C97B84"/><path d="M10 19c8 2 16 8 21 17M12 31c6-6 14-10 23-10M17 12c2 8 1 18-4 25M27 12c-4 6-6 16-2 26" fill="none" stroke="#8E4A54" stroke-width="1.6" stroke-linecap="round"/><path d="M35 30c4 3 6 7 4 10s-6 2-8 4" fill="none" stroke="#C97B84" stroke-width="2" stroke-linecap="round"/></svg>',
   };
   const CONSUMABLE_FAMILIES = [
-    { label: 'Premium tuna', family: 'tuna', resource: 'energy', bar: 'bar:energy' },
-    { label: 'Catnip tea', family: 'catnip', resource: 'nerve', bar: 'bar:nerve' },
-    { label: 'Ball of yarn', family: 'yarn', resource: 'happiness', bar: 'bar:happiness' }, // 0.57.3: shares the new rule
+    { label: 'Premium tuna', family: 'tuna', resource: 'energy', bar: 'bar:energy', cd: 'Loaf' },
+    { label: 'Catnip tea', family: 'catnip', resource: 'nerve', bar: 'bar:nerve', cd: 'Zoomies' },
+    { label: 'Ball of yarn', family: 'yarn', resource: 'happiness', bar: 'bar:happiness', cd: 'Biscuits' }, // 0.57.3: shares the new rule
   ];
+  // `cd`: the game's own name for each bar's booster cooldown (0.57.5), from its sidebar (".vb-h b": Loaf, Zoomies, Cone
+  // for health, Biscuits; aria "Zoomies 21h 18m on it", "Loaf full, room for another in 22m 54s"). Only on the page,
+  // not in the API data, so written here.
   // Whiskers & Co. price under each item (user request, 0.38.0). Tuna and catnip change price every hour within a range;
   // the game sends price, range and the next change on every page (`items[]`). Shown at the NORMAL price and range
   // (user: players see the normal range here, and their own discounted price in the store), so the discount is undone
@@ -4858,16 +4877,25 @@
   function updateConsumablesPill() {
     if (!apiState) { document.querySelector('.msx-consumable')?.remove(); return; }
     const now = Date.now();
-    // 0.57.3: per bar (see BAR_STEP_MS): "ready" + how many fit now, or a countdown to when the next one fits.
+    // 0.57.5 (user 2026-12-11: "showing booster cooldown, name of that cooldown, time when you can use another, and
+    // then show how many you can take"): one row per item. Line 1: icon, the cooldown's own name (Loaf / Zoomies /
+    // Biscuits) and how long it has left, counting down; how many can go in now. Line 2: when another fits (now, or
+    // the time) and the Whiskers & Co. price.
     const bits = CONSUMABLE_FAMILIES.map((f) => {
       const r = barRoom(f.bar, now);
       const full = apiState.caps && apiState.caps[f.resource] != null && apiState[f.resource] >= apiState.caps[f.resource];
-      const text = r.uses > 0 ? (full ? `${f.resource} full` : 'ready') : fmtClock(r.nextAt - now);
-      const title = `${f.label}: ${r.uses} of ${BAR_USES} can go in now. Each one adds 2 hours to your ${f.resource} cooldown, which can stack up to 24 hours. ` +
-        (r.left > 0 ? `Cooldown now: ${fmtClock(r.left)} (ends ${fmtTime(r.end)}).` : 'No cooldown now.') +
-        (r.uses ? '' : ` The next one fits at ${fmtTime(r.nextAt)}.`);
-      return `<span class="msx-itemcol"><span class="msx-item" title="${escHtml(title)}">${ITEM_ICONS[f.family] || ''}${text} <small class="msx-uses${r.uses ? '' : ' full'}">${r.uses} left</small></span>` +
-        `${shopPriceHtml(f)}</span>`;
+      const cdText = r.left > 0 ? fmtClock(r.left) : 'empty';
+      const next = r.uses > 0
+        ? (r.moreAt == null ? 'all 12 fit' : `+1 more at ${fmtTime(r.moreAt)}`)
+        : `next at ${fmtTime(r.nextAt)} (${fmtClock(r.nextAt - now)})`;
+      const title = `${f.label} → ${f.cd}, your ${f.resource} booster cooldown. Each one adds 2 hours to ${f.cd}, which can hold up to 24 hours (12 at once). ` +
+        (r.left > 0 ? `${f.cd} is empty at ${fmtTime(r.end)}. ` : `${f.cd} is empty. `) +
+        `You can take ${r.uses} now.` +
+        (r.uses > 0 ? (r.moreAt == null ? '' : ` One more fits at ${fmtTime(r.moreAt)}.`) : ` The next one fits at ${fmtTime(r.nextAt)}.`) +
+        (full ? ` Your ${f.resource} is full right now.` : '');
+      return `<span class="msx-itemcol" title="${escHtml(title)}"><span class="msx-item">${ITEM_ICONS[f.family] || ''}<b class="msx-cdname">${f.cd}</b> ` +
+        `<span class="msx-cdleft">${cdText}</span><small class="msx-uses${r.uses ? '' : ' full'}">${r.uses} now</small></span>` +
+        `<span class="msx-cdnext"><small>${next}</small>${shopPriceHtml(f)}</span></span>`;
     });
     let el = document.querySelector('.msx-consumable');
     if (!el) {
@@ -4879,7 +4907,7 @@
       el.className = 'msx-ticker msx-consumable msx-pill-link';
       if (anchor.classList.contains('msx-ticker')) anchor.after(el); else anchor.parentNode.insertBefore(el, anchor);
     }
-    setTitle(el, 'Premium tuna, Catnip tea and Ball of yarn: how many you can use now (each adds 2 h of cooldown, up to 24 h) and the Whiskers & Co. price now, from the game’s own data');
+    setTitle(el, 'Premium tuna (Loaf), Catnip tea (Zoomies) and Ball of yarn (Biscuits): each booster cooldown, how many you can take now, when another fits (each adds 2 h, up to 24 h) and the Whiskers & Co. price now, from the game’s own data');
     const html = bits.join('');
     if (el.innerHTML !== html) el.innerHTML = html;
   }
@@ -5985,17 +6013,30 @@
     const heists = apiState?.heists || [];
     if (!heists.length) { setHtml(body, '<p class="msx-inv-note">Waiting for the game’s own heist data (open this page once it has loaded).</p>'); return; }
     const xp = apiState.heistXp || { success: 20, fail: 5 };
-    let h = '<p class="msx-inv-note">Nerve costs the same (10) for every heist, so energy is what actually tells them apart. The $ figure is an exact expected value: chance × profit − (1 − chance) × what a bust costs you, using your own real chance for each job.</p>';
+    const failXp = Number.isFinite(xp.fail) ? xp.fail : 10;
+    const o = apiState.heistOdds;
+    // Odds for a full clowder as strong as you (public heists, 0.57.4); the old quote's own chance before that.
+    const oddsFor = (t) => {
+      if (!o || o.skill == null || !Number.isFinite(t.chance)) return t.chance;
+      const top = Number.isFinite(t.maxChance) ? t.maxChance : 100;
+      return Math.max(o.min, Math.min(top, Math.round(t.chance + o.weight * o.skill + o.bonus)));
+    };
+    let h = o && o.skill != null
+      ? `<p class="msx-inv-note">Odds: the job's base odds → the odds with all 3 seats filled by cats as strong as you (your best role skill ${o.skill}). The game's rule: base + ${o.weight} × the clowder's average role skill + ${o.bonus} for a full clowder, never above the job's own top odds. Nerve is 10 for every heist, so energy is what tells them apart. $ and XP are expected values at those full-clowder odds: odds × win − (1 − odds) × what a bust costs you.</p>`
+      : '<p class="msx-inv-note">Nerve costs the same (10) for every heist, so energy is what actually tells them apart. The $ figure is an exact expected value: chance × profit − (1 − chance) × what a bust costs you, using your own real chance for each job.</p>';
     h += '<table class="msx-inv-table"><thead><tr><th>Heist</th><th>Chance</th><th>Energy</th><th>Stake</th><th>Profit / cat</th><th>Bust returns</th><th>XP/energy</th><th>$/energy</th><th>Run</th></tr></thead><tbody>';
     heists.forEach((t) => {
-      const c = t.chance / 100;
+      const odds = oddsFor(t);
+      const c = odds / 100;
       const dollarEv = c * t.profit + (1 - c) * (t.failReturn - t.stake);
-      const xpEv = c * xp.success + (1 - c) * xp.fail;
-      h += `<tr><td>${escHtml(t.name)}<br><small>${escHtml(t.short || '')}</small></td><td>${t.chance}%</td><td>${t.energy}</td>` +
+      const winXp = t.xp != null ? t.xp : xp.success;
+      const xpEv = c * winXp + (1 - c) * failXp;
+      const chanceCell = odds !== t.chance ? `${t.chance}% → ${odds}%` : `${t.chance}%`;
+      h += `<tr><td>${escHtml(t.name)}<br><small>${escHtml(t.short || t.place || '')}</small></td><td>${chanceCell}</td><td>${t.energy}</td>` +
         `<td>${money0(t.stake)}</td><td>${money0(t.profit)}</td><td>${money0(t.failReturn)}</td>` +
         `<td>${(xpEv / t.energy).toFixed(2)}</td><td>${signed0(dollarEv / t.energy)}</td><td>${fmtDuration(t.duration)}</td></tr>`;
     });
-    h += '</tbody></table><p class="msx-inv-note">Also costs 10 nerve per cat either way. A kit (10% of the stake) is not included here.</p>';
+    h += `</tbody></table><p class="msx-inv-note">Also costs 10 nerve per cat either way${o ? '. While a heist runs you can’t do crimes or train' : '. A kit (10% of the stake) is not included here'}.</p>`;
     setHtml(body, h); // only when it changed, so a scrolled table stays put (user report 2026-11-18)
   }
 
