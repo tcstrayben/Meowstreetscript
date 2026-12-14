@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.0
+// @version      0.58.1
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1523,7 +1523,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.0';
+  const SCRIPT_VERSION = '0.58.1';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -4163,7 +4163,7 @@
       el = document.createElement('a');
       el.className = 'msx-statsnudge';
       el.href = '/account#msx-stats';
-      el.textContent = '⚔️ Share your battle stats with the alliance →';
+      el.textContent = '⚔️ Share your battle stats with Cataclysm →';
       setTitle(el, 'Opens the Account page: turn on Share my battle stats, or turn this reminder off.');
     }
     const after = box.querySelector('.msx-contracts');
@@ -6796,7 +6796,7 @@
       const crew = byName.get(plain(btn.textContent));
       const kind = crew == null ? 'none' : crew === own ? 'crew' : 'ally';
       const text = kind === 'none' ? '✖' : '✔';
-      const tip = kind === 'none' ? 'Not in our crew or the alliance' : kind === 'crew' ? 'Our crew' : `Alliance: ${names[crew] || 'crew ' + crew}`;
+      const tip = kind === 'none' ? 'Not in our crew or Cataclysm' : kind === 'crew' ? 'Our crew' : `Cataclysm: ${names[crew] || 'crew ' + crew}`;
       let mark = row.querySelector('.msx-jailmark');
       if (!mark) { mark = document.createElement('span'); btn.before(mark); }
       const cls = 'msx-jailmark is-' + kind;
@@ -7401,9 +7401,9 @@
       '<div class="msx-acc-key"><input type="password" id="msx-acc-key" autocomplete="off" spellcheck="false"> <button type="button" id="msx-acc-keysave">Verify</button> <button type="button" id="msx-acc-keydel">Remove key</button> <button type="button" id="msx-acc-forget">Stop sharing and forget me</button> <span id="msx-acc-keystate"></span></div>' +
       opt(null, 'msx-acc-keydata', 'Use my key for data', 'Off unless ticked: the server keeps your Public key to read public cat and crew pages. Untick and it\'s dropped.') + '</div>' +
       '<div class="msx-acc-card" id="msx-acc-areas"><h3>📡 Sharing</h3>' +
-      opt(null, 'msx-acc-share', 'City data <small>(needed for the rest)</small>', '<b>Sends</b> stock prices, Whiskers\' tuna and catnip prices, hidden feats, mastery unlocks, Pier Nine catches. <b>Everyone verified gets back</b> stock history, feat hints, unlock texts, the fish table, cats without a crew.<span id="msx-acc-allymarks"> The alliance also gets the ✔/✖ marks in Purrgatory.</span>') +
-      opt('msx-acc-fightbox', 'msx-acc-fight', 'Fight info', '<b>Sends</b> gear seen in your fights, your own level and gear. <b>The alliance gets back</b> other cats\' last-seen gear.') +
-      opt('msx-acc-statsbox', 'msx-acc-stats', '<span id="msx-stats">Battle stats</span>', 'Off unless ticked. <b>Sends</b> your base STR, DEF, SPD and DEX. The alliance\'s script users see them (dated), and the crew bot checks them against what you add to a crew job\'s odds. Untick to take them back.',
+      opt(null, 'msx-acc-share', 'City data <small>(needed for the rest)</small>', '<b>Sends</b> stock prices, Whiskers\' tuna and catnip prices, hidden feats, mastery unlocks, Pier Nine catches. <b>Everyone verified gets back</b> stock history, feat hints, unlock texts, the fish table, cats without a crew.<span id="msx-acc-allymarks"> Cataclysm (our alliance) also gets the ✔/✖ marks in Purrgatory.</span>') +
+      opt('msx-acc-fightbox', 'msx-acc-fight', 'Fight info', '<b>Sends</b> gear seen in your fights, your own level and gear. <b>Cataclysm gets back</b> other cats\' last-seen gear.') +
+      opt('msx-acc-statsbox', 'msx-acc-stats', '<span id="msx-stats">Battle stats</span>', 'Off unless ticked. <b>Sends</b> your base STR, DEF, SPD and DEX. Cataclysm\'s script users see them (dated), and the crew bot checks them against what you add to a crew job\'s odds. Untick to take them back.',
         '<label class="msx-acc-check msx-acc-minor" id="msx-acc-nudgerow"><input type="checkbox" id="msx-acc-statsnudge"> Remind me in the sidebar while I\'m not sharing them</label>') +
       opt('msx-acc-crewbox', 'msx-acc-crew', 'Crew data', '<b>Sends</b> crew chain, jobs (seats and odds), heists you\'re in, contract rewards, treasury log, deposit rates, finished chains, heist results, the newest cat id. <b>Only your crew\'s leaders and Discord</b> see it. The bot also works out what each seat adds to a job\'s odds (no names).') +
       opt('msx-acc-bankbox', 'msx-acc-bank', 'Bank deposits <small>(for my 💳 bank loan)</small>', 'Off unless ticked. <b>Sends</b> your open deposits (amount, rate, end time). <b>Only the crew\'s treasurers</b> see it.') +
