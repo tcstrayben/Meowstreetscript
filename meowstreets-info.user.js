@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.7
+// @version      0.57.8
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1518,7 +1518,7 @@
   const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.7';
+  const SCRIPT_VERSION = '0.57.8';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1647,6 +1647,7 @@
             skip: Array.isArray(j.contractPay.skip) ? j.contractPay.skip.map(Number).filter(Number.isFinite) : [],
             skipCrew: Array.isArray(j.contractPay.skipCrew) ? j.contractPay.skipCrew.map(Number).filter(Number.isFinite) : [],
             even: j.contractPay.even && typeof j.contractPay.even === 'object' ? j.contractPay.even : {},
+            back: j.contractPay.back && typeof j.contractPay.back === 'object' ? j.contractPay.back : {}, // 📈 0.57.8: { cid: [at, got] } 2+ days ago
             recv: j.contractPay.recv && typeof j.contractPay.recv === 'object' ? j.contractPay.recv : {},
             owe: Array.isArray(j.contractPay.owe) ? j.contractPay.owe : [], crew: body.crew && Number.isInteger(body.crew.id) ? body.crew.id : myCrewId(), at: Date.now() });
           schedule();
@@ -3806,7 +3807,9 @@
   // left ÷ days left, rounded up) and whether the pace makes it, and where the pace ends the week. Then the bot's even
   // share (cats who share the work only ever drop during the week: a returner sees the share on top, user rule) and
   // your own count + what's left for you. All rounded up.
-  const contractWord = (c) => (c.kind === 'gym' ? 'energy' : c.kind === 'crime' ? 'crimes' : c.kind === 'attack' ? 'attacks' : c.kind === 'heist' ? 'heists' : '');
+  // 0.57.8 (user 2026-12-14): "Claws out" is an attack contract that counts energy spent, not attacks: the word follows
+  // what the contract counts.
+  const contractWord = (c) => (c.kind === 'gym' || /energy/.test(c.counts || '') ? 'energy' : /nerve/.test(c.counts || '') ? 'nerve' : c.kind === 'crime' ? 'crimes' : c.kind === 'attack' ? 'attacks' : c.kind === 'heist' ? 'heists' : '');
   function contractPaceHtml(c, ends, saved, now = Date.now()) {
     const DAY = 86400000;
     const word = contractWord(c);
@@ -3817,21 +3820,32 @@
     if (!ahead.length) return `<div class="msx-kp-h">📈 <span class="ok">Every tier reached ✅</span></div>`;
     const gone = Math.max(1 / 24, (now - (ends - 7 * DAY)) / DAY);
     const left = Math.max(1 / 24, (ends - now) / DAY);
-    const pace = c.got / gone;
+    const cfg = contractPayCfg();
+    // 📈 Pace from the last 2 days (0.57.8, user 2026-12-14: "first 48 hours should project based on actual energy spent,
+    // and then after use the 2 day avg and build off that. It appears to be too ambitious looking early on"): the week
+    // starts with everyone's bars full, so the first days run hot. Until 2 days in: what's spent so far ÷ time so far
+    // (marked early). After: what was spent since the bot's count from 2+ days ago (cfg.back, one sample an hour) ÷
+    // that time. No sample yet (bot just started keeping them): the week's average, said so.
+    const b = cfg && cfg.ends === ends && cfg.back && Array.isArray(cfg.back[c.id]) ? cfg.back[c.id] : null;
+    const bAt = b ? Number(b[0]) : NaN;
+    const bGot = b ? Number(b[1]) : NaN;
+    const use2d = gone >= 2 && Number.isFinite(bAt) && Number.isFinite(bGot) && bAt >= ends - 7 * DAY && now - bAt >= 1.5 * DAY && bGot <= c.got;
+    const pace = use2d ? (c.got - bGot) / ((now - bAt) / DAY) : c.got / gone;
     const end = Math.round(c.got + pace * left);
     const fmtD = (d) => (d >= 1 ? `${Math.round(d * 10) / 10} days` : `${Math.max(1, Math.round(d * 24))} h`);
     const reach = steps.filter((t) => end >= t.at).length;
-    const lines = [`<div class="msx-kp-h">📈 <b>Pace</b> · ${fmtInt(c.got)}${u} in ${fmtD(gone)} = <b>${fmtInt(Math.round(pace))}/day</b> · ${fmtD(left)} left · at this pace ~${fmtInt(end)} by the end (${
+    const how = use2d ? `${fmtInt(c.got)}${u} so far · last ${fmtD((now - bAt) / DAY)} <b>${fmtInt(Math.round(pace))}/day</b>`
+      : `${fmtInt(c.got)}${u} in ${fmtD(gone)} = <b>${fmtInt(Math.round(pace))}/day</b>${gone < 2 ? ' (early: the first 2 days run hot, rough guess)' : ' (week average)'}`;
+    const lines = [`<div class="msx-kp-h">📈 <b>Pace</b> · ${how} · ${fmtD(left)} left · at this pace ~${fmtInt(end)} by the end (${
       steps[0].n ? (reach ? `Tier ${reach}` : 'no tier') : (reach ? 'done' : 'short')})</div>`];
     ahead.forEach((t) => {
       const need = Math.ceil((t.at - c.got) / left);
       const ok = pace >= need;
       lines.push(`<div>${t.n ? `Tier ${t.n}` : 'Goal'} (${fmtInt(t.at)}): <b>${fmtInt(need)}/day</b> needed · ${ok ? '<span class="ok">✅ on track</span>' : `<span class="behind">⚠️ behind (${fmtInt(Math.round(pace))}/day now)</span>`}</div>`);
     });
-    const cfg = contractPayCfg();
     const e = cfg && cfg.ends === ends && cfg.even && cfg.even[c.id];
     if (e && Array.isArray(e.to) && e.to.length) {
-      lines.push(`<div class="msx-kp-cat">🐾 <b>Each cat</b> · ${fmtInt(e.cats)} cats counted${e.level ? ` at L${e.level}+` : ''}${e.out ? ` (${fmtInt(e.out)} away 24 h+ or new this week)` : ''}: ` +
+      lines.push(`<div class="msx-kp-cat">🐾 <b>Each cat</b> · ${fmtInt(e.cats)} cats counted${e.level ? ` at L${e.level}+` : ''}${e.out ? ` (${fmtInt(e.out)} away 24 h+ or new this week)` : ''}, what's left split evenly: ` +
         e.to.map((t) => `${t.tier ? 'Tier ' + t.tier : 'goal'} <b>${fmtInt(t.each)} each</b> (~${fmtInt(t.perDay)}/day)`).join(' · ') + '</div>');
       const myId = apiState && apiState.myId;
       const sx = saved && Array.isArray(saved.shares) ? saved.shares.find((x) => x.id === myId) : null;
@@ -3839,7 +3853,16 @@
       const last = e.to[e.to.length - 1];
       if (myId && !(c.level != null && Number.isFinite(apiState.playerLevel) && apiState.playerLevel < c.level)) { // = !contractOff(c), defined below
         const extra = Array.isArray(e.pool) && !e.pool.includes(myId) ? " · you're helping on top of the count 💪" : '';
-        lines.push(`<div class="msx-kp-me">You: ${mine != null ? `${fmtInt(mine)} done · ` : ''}<b>${fmtInt(last.each)} more</b> for ${last.tier ? 'Tier ' + last.tier : 'the goal'} (~${fmtInt(last.perDay)}/day)${extra}</div>`);
+        // ⚖️ Fair share (0.57.8, user 2026-12-14: 775 done still showed "316 more"): your part of the WHOLE target
+        // (last tier ÷ cats counted), less what you've done. Past it = done, the rest helps cover others.
+        const tierName = last.tier ? 'Tier ' + last.tier : 'the goal';
+        const fair = Number.isFinite(Number(last.at)) && e.cats > 0 ? Math.ceil(Number(last.at) / e.cats) : null;
+        let me;
+        if (fair == null) me = `${mine != null ? `${fmtInt(mine)} done · ` : ''}<b>${fmtInt(last.each)} more</b> for ${tierName} (~${fmtInt(last.perDay)}/day)`;
+        else if (mine == null) me = `fair share for ${tierName} is <b>${fmtInt(fair)}</b>${u} (open Crew → Contracts to see yours)`;
+        else if (mine >= fair) me = `${fmtInt(mine)} done · fair share for ${tierName} is ${fmtInt(fair)} · <span class="ok">✅ done, the rest helps cover others</span>`;
+        else me = `${fmtInt(mine)} done · fair share for ${tierName} is ${fmtInt(fair)} · <b>${fmtInt(fair - mine)} more</b> (~${fmtInt(Math.ceil((fair - mine) / left))}/day)`;
+        lines.push(`<div class="msx-kp-me">You: ${me}${extra}</div>`);
       }
     }
     return lines.join('');
