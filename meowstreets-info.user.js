@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.9
+// @version      0.58.0
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1501,8 +1501,13 @@
   const ownCrewIds = () => { const l = GM_getValue(OWN_CREWS_KEY, null); return [SHARE_CREW_ID, ...(Array.isArray(l) ? l.map(Number).filter(Number.isInteger) : [])]; };
   const myCrewId = () => (apiState && apiState.crew ? apiState.crew.id : null);
   const forMyCrew = (v) => (v && (v.crew != null ? v.crew === myCrewId() : myCrewId() === SHARE_CREW_ID) ? v : null); // saved before 0.57.6: our first crew's
-  const ALLIANCE_CREW_IDS = [2, 3, 4, 10, 11, 13]; // The Purrfessionals, Cats With Attitude, The Church of Meowology (joined 2026-11-12), The Meowfia Cat$, Night Watch, Voidclan (0.55.8)
-  const inShareCrew = () => !!(apiState && apiState.crew && ALLIANCE_CREW_IDS.includes(apiState.crew.id));
+  const ALLIANCE_CREW_IDS = [2, 3, 4, 10, 11, 13]; // until the bot first answers: The Purrfessionals, Cats With Attitude, The Church of Meowology, The Meowfia Cat$, Night Watch, Voidclan
+  // 🤝 The alliance from the bot (0.58.0, user 2026-12-14: managed on the bot's panel, crews added and taken out there):
+  // [[id, name]] on the stock pool reply (every 5 min while sharing is on). Our own crews are always in.
+  const ALLIANCE_KEY = 'ms_alliance_v1';
+  const allianceList = () => { const l = GM_getValue(ALLIANCE_KEY, null); return Array.isArray(l) && l.length ? l : null; };
+  const allianceCrewIds = () => { const l = allianceList(); return [...new Set([...(l ? l.map((x) => Number(x[0])) : ALLIANCE_CREW_IDS), ...ownCrewIds()])]; };
+  const inShareCrew = () => !!(apiState && apiState.crew && allianceCrewIds().includes(apiState.crew.id));
   const inOwnCrew = () => !!(apiState && apiState.crew && ownCrewIds().includes(apiState.crew.id));
   // 💰 Contract pay is our crew's only (user 2026-12-08: "does this crew contract payout thing show up for people outside my
   // crew? Cause it shouldnt"): the bot sends it to our crew only, and what this browser kept is shown only while in it
@@ -1518,7 +1523,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.9';
+  const SCRIPT_VERSION = '0.58.0';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1737,6 +1742,11 @@
         if (Array.isArray(j.crews)) {
           const ids = j.crews.map(Number).filter(Number.isInteger).slice(0, 20);
           if (JSON.stringify(ids) !== JSON.stringify(GM_getValue(OWN_CREWS_KEY, null))) { GM_setValue(OWN_CREWS_KEY, ids); schedule(); shareCrew(); } // a crew just added: send now
+        }
+        // 🤝 The alliance (0.58.0): [[id, name]], as the bot's panel has it.
+        if (Array.isArray(j.alliance)) {
+          const al = j.alliance.filter((x) => Array.isArray(x) && Number.isInteger(Number(x[0]))).slice(0, 60).map((x) => [Number(x[0]), String(x[1] || '').slice(0, 60)]);
+          if (al.length && JSON.stringify(al) !== JSON.stringify(GM_getValue(ALLIANCE_KEY, null))) { GM_setValue(ALLIANCE_KEY, al); schedule(); }
         }
         const db = loadDb();
         // Mark what was sent, so it isn't sent again.
@@ -6778,7 +6788,8 @@
     const plain = (s) => String(s).replace(/[*_`~|<>@#]/g, '').trim().toLowerCase();
     const byName = new Map(have.cats.map(([, name, crew]) => [plain(name), crew]));
     const own = apiState.crew && apiState.crew.id;
-    const names = { 3: 'Cats With Attitude', 4: 'The Church of Meowology', 10: 'The Meowfia Cat$', 11: 'Night Watch' };
+    const names = { 3: 'Cats With Attitude', 4: 'The Church of Meowology', 10: 'The Meowfia Cat$', 11: 'Night Watch', 13: 'Voidclan' };
+    (allianceList() || []).forEach(([id, n]) => { if (n) names[id] = n; }); // 🤝 the bot's names (0.58.0)
     rows.forEach((row) => {
       const btn = row.querySelector('.jl-name');
       if (!btn) return;
