@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.1
+// @version      0.58.2
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -318,8 +318,8 @@
       if (out.cooldownsSeen) noteBarCooldowns(out.cooldowns);
       out.usedUp = Array.isArray(raw.usedUp) ? raw.usedUp.slice() : [];
       // Only these two fields of `player` are ever kept here too (see the note on protectedUntil above).
-      if (raw.player && typeof raw.player === 'object') { out.energy = raw.player.energy; out.nerve = raw.player.nerve; }
-      if (raw.caps && typeof raw.caps === 'object') out.caps = { energy: raw.caps.energy, nerve: raw.caps.nerve };
+      if (raw.player && typeof raw.player === 'object') { out.energy = raw.player.energy; out.nerve = raw.player.nerve; out.health = raw.player.health; out.happiness = raw.player.happiness; }
+      if (raw.caps && typeof raw.caps === 'object') out.caps = { energy: raw.caps.energy, nerve: raw.caps.nerve, health: raw.caps.health, happiness: raw.caps.happiness };
       // heistQuote.targets is already personalised to the player's own level (band) and skill -- stake, profit,
       // failReturn, chance and energy/nerve cost are the game's own, real numbers for a heist launched right now.
       // "profit" is the average per-cat profit on success, confirmed against the user's own completed heist
@@ -633,6 +633,8 @@
           name: it.name, price: it.price, sellPrice: it.sellPrice != null ? it.sellPrice : it.sellBack,
           min: n.range ? n.range[0] : null, max: n.range ? n.range[1] : null, until: it.priceUntil || 0,
           disc: n.disc, sure: n.sure, base: n.base, baseMin: n.baseMin, baseMax: n.baseMax,
+          // 0.58.2: which cooldown bar it goes on ("energy" / "nerve" / "happiness" / "health") and what it gives.
+          bar: typeof it.bar === 'string' ? it.bar : null, gain: Number.isFinite(it.gain) ? it.gain : null,
         };
       });
       (raw.gear || []).forEach((g) => { if (g && g.id != null && out.storeItems[g.id] == null) out.storeItems[g.id] = { name: g.name, price: g.price, sellPrice: g.sellPrice != null ? g.sellPrice : g.sellBack }; });
@@ -1523,7 +1525,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.1';
+  const SCRIPT_VERSION = '0.58.2';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -5014,22 +5016,38 @@
     });
   }
 
-  // ─── Can I use a Premium tuna / Catnip tea right now? (sidebar, every page) ─
-  // Every consumable shares a cooldown with the rest of its own family. Only these two families are confirmed
-  // from real data so far; add more here once another item's family key has been seen the same way. Icons are
+  // ─── Booster cooldowns: Loaf / Zoomies / Biscuits / Cone (sidebar, every page) ─
+  // 0.58.2 (game build 20261214T175733Z; user 2026-12-14: "we have a cooldown for nerve, energy, happiness, and health
+  // ... its not just those items anymore"): one row per BAR, not per item. Every item the store marks with that `bar`
+  // (Tuna flakes, Tinned sardines, Premium tuna, Harbour sunfruit on energy; Loose catnip, Catnip brew, Catnip tea on
+  // nerve; Ball of yarn; Bandages and the Vet discharge note on health) adds the same 2 h: the game's own sidebar says
+  // "Cone full, room for another in 40m 24s" without naming an item. Icons are
   // the game's own item art (from a screenshot of the page's own DOM, image src "/brand/items/<name>.svg"),
   // copied in once rather than fetched -- that keeps this script's "no requests at all" claim exactly true,
   // instead of adding a new kind of request just to show a picture.
   const ITEM_ICONS = {
     tuna: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><ellipse cx="29" cy="11" rx="12" ry="4.2" transform="rotate(-22 29 11)" fill="#8A8F86"/><rect x="10" y="18" width="28" height="20" rx="2" fill="#8A8F86"/><rect x="10" y="26" width="28" height="6" fill="#D9534F"/><path d="M14 29h20" stroke="#E7EDE1" stroke-width="1.4" stroke-linecap="round"/><ellipse cx="24" cy="18" rx="14" ry="4.6" fill="#E7EDE1"/><path d="M15 17.5l4 1M22 16l3 1.5M29 18l4-1M18 20l3-.5" stroke="#8A8F86" stroke-width="1.1" stroke-linecap="round"/><ellipse cx="24" cy="18" rx="14" ry="4.6" fill="none" stroke="#8A8F86" stroke-width="1.4"/><rect x="33" y="5" width="5" height="2.4" rx="1.2" transform="rotate(-22 35.5 6.2)" fill="#E7EDE1"/></svg>',
     catnip: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><ellipse cx="23" cy="39" rx="17" ry="4.2" fill="#E7EDE1"/><ellipse cx="23" cy="38.4" rx="9" ry="2" fill="#8A8F86" opacity=".5"/><path d="M12 20h22v9c0 5-4 8-9 8h-4c-5 0-9-3-9-8Z" fill="#5B605A"/><path d="M34 23c6 0 7 3 6 6s-4 4-7 4" fill="none" stroke="#5B605A" stroke-width="3.2" stroke-linecap="round"/><ellipse cx="23" cy="20" rx="11" ry="3.2" fill="#182316"/><ellipse cx="23" cy="20" rx="6.5" ry="1.6" fill="#E9C46A" opacity=".65"/><path d="M19 14c-2-3 2-4 0-8M26 14c-2-3 2-4 0-8" fill="none" stroke="#8A8F86" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    bandages: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><rect x="6" y="17" width="36" height="14" rx="7" transform="rotate(-35 24 24)" fill="#E7EDE1"/><rect x="17" y="18" width="14" height="12" rx="1.5" transform="rotate(-35 24 24)" fill="#C9B79C"/><circle cx="21.5" cy="23" r="1" fill="#8A8F86"/><circle cx="26.5" cy="25" r="1" fill="#8A8F86"/><circle cx="24" cy="21" r="1" fill="#8A8F86"/><circle cx="24" cy="27" r="1" fill="#8A8F86"/><path d="M38 6v8M34 10h8" stroke="#D9534F" stroke-width="2.6" stroke-linecap="round"/></svg>',
     yarn: '<svg viewBox="0 0 48 48" class="msx-item-icon" aria-hidden="true"><circle cx="22" cy="25" r="14" fill="#C97B84"/><path d="M10 19c8 2 16 8 21 17M12 31c6-6 14-10 23-10M17 12c2 8 1 18-4 25M27 12c-4 6-6 16-2 26" fill="none" stroke="#8E4A54" stroke-width="1.6" stroke-linecap="round"/><path d="M35 30c4 3 6 7 4 10s-6 2-8 4" fill="none" stroke="#C97B84" stroke-width="2" stroke-linecap="round"/></svg>',
   };
-  const CONSUMABLE_FAMILIES = [
-    { label: 'Premium tuna', family: 'tuna', resource: 'energy', bar: 'bar:energy', cd: 'Loaf' },
-    { label: 'Catnip tea', family: 'catnip', resource: 'nerve', bar: 'bar:nerve', cd: 'Zoomies' },
-    { label: 'Ball of yarn', family: 'yarn', resource: 'happiness', bar: 'bar:happiness', cd: 'Biscuits' }, // 0.57.3: shares the new rule
+  // `main`: the item whose price shows on the row (the most per use, since the cooldown is what runs out; the price
+  // shows only for items whose price moves hourly). `items`: used when the game's reply has no `bar` fields.
+  const CONSUMABLE_BARS = [
+    { label: 'Energy', resource: 'energy', bar: 'bar:energy', cd: 'Loaf', icon: 'tuna', main: 'tuna', items: ['tuna'] },
+    { label: 'Nerve', resource: 'nerve', bar: 'bar:nerve', cd: 'Zoomies', icon: 'catnip', main: 'catnip', items: ['catnip'] },
+    { label: 'Happiness', resource: 'happiness', bar: 'bar:happiness', cd: 'Biscuits', icon: 'yarn', main: 'yarn', items: ['yarn'] },
+    { label: 'Health', resource: 'health', bar: 'bar:health', cd: 'Cone', icon: 'bandages', main: 'bandages', items: ['bandages'] },
   ];
+  // The store items on one bar, smallest first: [{ id, name, gain, price (normal when known) }].
+  function barItems(b) {
+    const all = (apiState && apiState.storeItems) || {};
+    let ids = Object.keys(all).filter((id) => all[id] && all[id].bar === b.resource);
+    if (!ids.length) ids = b.items.filter((id) => all[id]);
+    return ids.map((id) => { const it = all[id]; const p = Number.isFinite(it.base) ? it.base : it.price;
+      return { id, name: it.name || id, gain: it.gain, price: Number.isFinite(p) ? p : null }; })
+      .sort((a, z) => (a.gain || 0) - (z.gain || 0) || (a.price || 0) - (z.price || 0));
+  }
   // `cd`: the game's own name for each bar's booster cooldown (0.57.5), from its sidebar (".vb-h b": Loaf, Zoomies, Cone
   // for health, Biscuits; aria "Zoomies 21h 18m on it", "Loaf full, room for another in 22m 54s"). Only on the page,
   // not in the API data, so written here.
@@ -5056,10 +5074,11 @@
     const bags = lowest ? 3 : pos <= 0.05 ? 2 : pos <= 0.10 ? 1 : 0;
     return { it, pos, band, bags, old: it.until > 0 && it.until <= Date.now() };
   }
-  function shopPriceHtml(f) {
-    const s = shopPriceInfo(f.family);
+  function shopPriceHtml(id) {
+    const s = shopPriceInfo(id);
     if (!s) return '';
     const { it } = s;
+    const f = { label: it.name || id };
     const word = { top: 'top 25% (dear)', high: 'upper middle', mid: 'lower middle', low: 'lowest 25% (cheap)' }[s.band];
     const title = `${f.label} at Whiskers & Co. now: ${fmtMoney(it.price)} (normal price${it.disc ? '; your discount takes some off in the store' : ''}). ` +
       `It moves every hour between ${fmtMoney(it.min)} and ${fmtMoney(it.max)}; now at ${Math.round(s.pos * 100)}% of that (0% = lowest): ${word}.` +
@@ -5078,21 +5097,24 @@
     // then show how many you can take"): one row per item. Line 1: icon, the cooldown's own name (Loaf / Zoomies /
     // Biscuits) and how long it has left, counting down; how many can go in now. Line 2: when another fits (now, or
     // the time) and the Whiskers & Co. price.
-    const bits = CONSUMABLE_FAMILIES.map((f) => {
+    const bits = CONSUMABLE_BARS.map((f) => {
       const r = barRoom(f.bar, now);
       const full = apiState.caps && apiState.caps[f.resource] != null && apiState[f.resource] >= apiState.caps[f.resource];
       const cdText = r.left > 0 ? fmtClock(r.left) : 'empty';
       const next = r.uses > 0
         ? (r.moreAt == null ? 'all 12 fit' : `+1 more at ${fmtTime(r.moreAt)}`)
         : `next at ${fmtTime(r.nextAt)} (${fmtClock(r.nextAt - now)})`;
-      const title = `${f.label} → ${f.cd}, your ${f.resource} booster cooldown. Each one adds 2 hours to ${f.cd}, which can hold up to 24 hours (12 at once). ` +
+      const list = barItems(f);
+      const names = list.map((x) => x.name);
+      const title = `${f.label} → ${f.cd}, your ${f.resource} booster cooldown${names.length ? ` (${names.join(', ')})` : ''}. Each one adds 2 hours to ${f.cd}, which can hold up to 24 hours (12 at once). ` +
         (r.left > 0 ? `${f.cd} is empty at ${fmtTime(r.end)}. ` : `${f.cd} is empty. `) +
         `You can take ${r.uses} now.` +
         (r.uses > 0 ? (r.moreAt == null ? '' : ` One more fits at ${fmtTime(r.moreAt)}.`) : ` The next one fits at ${fmtTime(r.nextAt)}.`) +
-        (full ? ` Your ${f.resource} is full right now.` : '');
-      return `<span class="msx-itemcol" title="${escHtml(title)}"><span class="msx-item">${ITEM_ICONS[f.family] || ''}<b class="msx-cdname">${f.cd}</b> ` +
+        (full ? ` Your ${f.resource} is full right now.` : '') +
+        (list.length ? '\nWhiskers & Co. now (normal price): ' + list.map((x) => `${x.name}${x.gain ? ` +${x.gain}` : ''}${x.price ? ` $${fmtInt(x.price)}${x.gain ? ` ($${fmtInt(Math.round(x.price / x.gain))} a point)` : ''}` : ''}`).join(' · ') + '.' : '');
+      return `<span class="msx-itemcol" title="${escHtml(title)}"><span class="msx-item">${ITEM_ICONS[f.icon] || ''}<b class="msx-cdname">${f.cd}</b> ` +
         `<span class="msx-cdleft">${cdText}</span><small class="msx-uses${r.uses ? '' : ' full'}">${r.uses} now</small></span>` +
-        `<span class="msx-cdnext"><small>${next}</small>${shopPriceHtml(f)}</span></span>`;
+        `<span class="msx-cdnext"><small>${next}</small>${shopPriceHtml(f.main)}</span></span>`;
     });
     let el = document.querySelector('.msx-consumable');
     if (!el) {
@@ -5104,7 +5126,7 @@
       el.className = 'msx-ticker msx-consumable msx-pill-link';
       if (anchor.classList.contains('msx-ticker')) anchor.after(el); else anchor.parentNode.insertBefore(el, anchor);
     }
-    setTitle(el, 'Premium tuna (Loaf), Catnip tea (Zoomies) and Ball of yarn (Biscuits): each booster cooldown, how many you can take now, when another fits (each adds 2 h, up to 24 h) and the Whiskers & Co. price now, from the game’s own data');
+    setTitle(el, 'Your four booster cooldowns: Loaf (energy), Zoomies (nerve), Biscuits (happiness) and Cone (health). How many you can take now, when another fits (any item on that bar adds 2 h, up to 24 h) and the Whiskers & Co. price now, from the game’s own data. Hover a row for every item on it');
     const html = bits.join('');
     if (el.innerHTML !== html) el.innerHTML = html;
   }
