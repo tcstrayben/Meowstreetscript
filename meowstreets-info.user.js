@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.57.8
+// @version      0.57.9
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -14,7 +14,7 @@
 // @grant        unsafeWindow
 // @grant        GM_addValueChangeListener
 // @grant        GM_xmlhttpRequest
-// @connect      168.138.79.225
+// @connect      purrfamily.duckdns.org
 // @connect      meowstreets.com
 // @run-at       document-start
 // ==/UserScript==
@@ -1479,11 +1479,11 @@
   // summary each time the game's own /api/state passes by: crew name, chain count and end time, and the crew's
   // active jobs (seats, members' names/levels, payout) -- the same things the Crew page already shows. Never your
   // account, cash, email or messages. Nothing is ever sent to MeowStreets itself.
-  const CREW_BOT_URL = 'http://168.138.79.225:3001/v1/crew';
+  const CREW_BOT_URL = 'https://purrfamily.duckdns.org/v1/crew';
   const SUPPLIES_BOT_KEY = 'ms_crew_supplies_bot_v1'; // what the bot said about the log (📭/✅ note)
   const CONTRACT_CUT_KEY = 'ms_contract_cut_v1'; // { cut, ends, paid: { contractId: [catId] }, at } from the crew bot's replies
   const LOAN_CATS_KEY = 'ms_loan_cats_v1'; // [catId] with an open 💳 bank loan, from the crew bot's replies
-  const CREW_BOT_FEATS_URL = 'http://168.138.79.225:3001/v1/feats'; // hidden feats found by the crew (Merits page)
+  const CREW_BOT_FEATS_URL = 'https://purrfamily.duckdns.org/v1/feats'; // hidden feats found by the crew (Merits page)
   const SHARE_MIN_GAP_MS = 15000; // at most one update every 15 seconds
   const SHARE_ID_KEY = 'ms_share_id_v1';
   // Who gets what (0.48.0; 0.49.2, user request 2026-11-12): everyone sends the pooled city data they see (stock
@@ -1515,10 +1515,10 @@
   // for data" is ticked). Every send then carries the cat id and the code (crew.tok); the server keeps only a hash.
   // Scripts that haven't verified keep sharing until VERIFY_GRACE_UNTIL (2 days after the 0.50.0 server update).
   const SHARE_CODE_KEY = 'ms_share_code_v1'; // { cat, name, code, at }
-  const VERIFY_URL = 'http://168.138.79.225:3001/v1/verify';
+  const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.57.8';
+  const SCRIPT_VERSION = '0.57.9';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -1696,7 +1696,7 @@
   // every price the crew has that you don't comes back and is merged into your history, marked src:'crew'. So the
   // lows, highs, averages and LOW/HIGH calls on Claw Street Ex are worked out from the whole crew's history.
   // Your own reading always wins over a pooled one for the same period. Stock prices are the same for everyone.
-  const STOCK_POOL_URL = 'http://168.138.79.225:3001/v1/stocks';
+  const STOCK_POOL_URL = 'https://purrfamily.duckdns.org/v1/stocks';
   const STOCK_SYNC_KEY = 'ms_stock_sync_v1'; // { since: last pooled period already merged }
   const STOCK_SYNC_GAP_MS = 5 * 60000; // at most every 5 minutes (prices move every 15)
   const STOCK_SEND_MAX = 2000; // a long backlog goes up in chunks
@@ -2268,7 +2268,7 @@
   }
 
   // Crew pool (sharing on): send what you saw, get back what the crew saw. The bot keeps the newest per cat too.
-  const GEAR_POOL_URL = 'http://168.138.79.225:3001/v1/gear';
+  const GEAR_POOL_URL = 'https://purrfamily.duckdns.org/v1/gear';
   const GEAR_SYNC_KEY = 'ms_gear_sync_v1'; // { since: the bot's upTo from the last sync }
   const GEAR_SYNC_GAP_MS = 5 * 60000, GEAR_SEND_GAP_MS = 65000, GEAR_SEND_MAX = 300;
   let gearSyncAt = 0, gearSyncBusy = false;
@@ -2338,7 +2338,7 @@
   // anything), checkedAt]] }), from its 📖 cat book: our crew to the minute (the desk), other cats from their last page
   // read (daily if active, weekly or monthly when quiet). At most one ask every 10 s; each cat asked again after
   // 10 minutes. Kept in memory only.
-  const SEEN_URL = 'http://168.138.79.225:3001/v1/seen';
+  const SEEN_URL = 'https://purrfamily.duckdns.org/v1/seen';
   const SEEN_FRESH_MS = 10 * 60000, SEEN_GAP_MS = 10500, SEEN_STALE_MS = 24 * 3600000;
   const seenCats = new Map(); // id -> { last (ms, 0 = never did anything, null = not known), checked, got }
   const seenWanted = new Set();
@@ -2503,7 +2503,7 @@
   // official API (active ones every 6 hours), so with crew sharing on the script asks the bot for those times
   // (POST /v1/recruits -> { cats: [[id, lastAt (0 = never did anything), checkedAt]] }), at most every 10 minutes,
   // only on the Players page. Kept on this computer as the last reply.
-  const CREWLESS_URL = 'http://168.138.79.225:3001/v1/recruits';
+  const CREWLESS_URL = 'https://purrfamily.duckdns.org/v1/recruits';
   const CREWLESS_KEY = 'ms_crewless_v1'; // { at, cats: [[id, lastAt, checkedAt]] }
   const CREWLESS_GAP_MS = 10 * 60000;
   const CREWLESS_ACTIVE_MS = 48 * 3600000;
@@ -4693,7 +4693,7 @@
 
   // Crew pool (0.46.0, user request "make sure we are sharing fishing info"; sharing on): send your new catches and the
   // game's notes, get back the crew's summary per kind. The bot keeps each catch once and never who sent it.
-  const FISH_POOL_URL = 'http://168.138.79.225:3001/v1/fish';
+  const FISH_POOL_URL = 'https://purrfamily.duckdns.org/v1/fish';
   // v2 (0.52.1): every logged catch is sent once more, so catches already in the pool get their bait and rod.
   const FISH_SYNC_KEY = 'ms_fish_sync_v2'; // { sentTo: newest catch time sent }
   const FISH_CREW_KEY = 'ms_fish_crew_v1'; // { at, n, kinds, notes } the bot's last reply
@@ -6645,7 +6645,7 @@
   // The game only says what a mastery unlock ("rung", at mastery 3/6/10/15/20) does once you reach it. With sharing on,
   // the ones you have reached (name and text, from the game's own data) go to the bot, and every one the alliance has
   // reached comes back: shown on a job's page under a rung you haven't reached yet, and on its peg's tooltip.
-  const RUNGS_URL = 'http://168.138.79.225:3001/v1/rungs';
+  const RUNGS_URL = 'https://purrfamily.duckdns.org/v1/rungs';
   const RUNG_POOL_KEY = 'ms_rung_pool_v1'; // { crimeId: { at: { name, text } } }
   const RUNG_SYNC_KEY = 'ms_rung_sync_v1'; // { sig, at } of the last send
   const RUNG_SYNC_GAP_MS = 30 * 60000;
@@ -6674,7 +6674,7 @@
   // The bot's 🐱 companion channel posts who's in the alley when it changes (Thursdays) and when a visitor comes
   // (Sundays). The official API has no alley, so with sharing on the game's own `alley` and `strays` (every page) go to
   // the bot: only when they change, or every 6 hours. Nothing about you is in it.
-  const ALLEY_URL = 'http://168.138.79.225:3001/v1/alley';
+  const ALLEY_URL = 'https://purrfamily.duckdns.org/v1/alley';
   const ALLEY_SYNC_KEY = 'ms_alley_sync_v1'; // { sig, at } of the last send
   const ALLEY_GAP_MS = 6 * 3600000;
   let alleyBusy = false;
@@ -6751,7 +6751,7 @@
   // A mark before each jailed cat's name: blue ✔ our crew, green ✔ the alliance, red ✖ not affiliated. The game's jail
   // list doesn't say which crew a cat is in, so the alliance crews' member lists come from the crew bot (it reads the
   // public crew pages every 15 minutes), for alliance members with sharing on. Matched by the cat's name.
-  const ALLIES_URL = 'http://168.138.79.225:3001/v1/allies';
+  const ALLIES_URL = 'https://purrfamily.duckdns.org/v1/allies';
   const ALLIES_KEY = 'ms_allies_v1'; // { at, cats: [[id, name, crewId]] }
   const ALLIES_GAP_MS = 15 * 60000;
   let alliesBusy = false;
