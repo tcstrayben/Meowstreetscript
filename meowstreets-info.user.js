@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.3
+// @version      0.58.4
 // @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1525,7 +1525,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.3';
+  const SCRIPT_VERSION = '0.58.4';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2877,7 +2877,7 @@
       if (MASTERY_GOALS.includes(l + 1)) out.push({ goal: l + 1, nerve, cash, xp });
     }
     const regen = (Number.isFinite(apiState.nerveRegen) ? apiState.nerveRegen : 0.2) * 1440;
-    const extra = 12 * 10 + 3 * ((apiState.cafe && Number.isFinite(apiState.cafe.brushGain)) ? apiState.cafe.brushGain : 5);
+    const extra = 12 * teaGain() + 3 * ((apiState.cafe && Number.isFinite(apiState.cafe.brushGain)) ? apiState.cafe.brushGain : 5);
     return { place: best.act, odds0, goals: out, regen, extra };
   }
   function masteryPlanHtml(crime, api) {
@@ -2886,7 +2886,7 @@
     const days = (n, per) => { const d = n / per; return d < 1 ? 'under a day' : `~${fmtInt(Math.ceil(d))} day${Math.ceil(d) === 1 ? '' : 's'}`; };
     const rows = m.goals.map((g) => `<b>M${g.goal}</b>: ≈ ${fmtK(g.nerve)} nerve (${days(g.nerve, m.regen)} on regen, ${days(g.nerve, m.regen + m.extra)} with tea + café) · +$${fmtK(g.cash)} · +${fmtK(g.xp)} XP`);
     const tip = `From your best place here at ${m.odds0}% odds now, +1 odds and +2.5% pay a level; XP doesn't change with mastery. ` +
-      `Nerve a day: ${fmtInt(Math.round(m.regen))} from regen (while under your cap), +${m.extra} with 12 Catnip tea and 3 Cat Café brushes. ` +
+      `Nerve a day: ${fmtInt(Math.round(m.regen))} from regen (while under your cap), +${m.extra} with 12 Catnip tea (the most nerve per cooldown slot) and 3 Cat Café brushes. ` +
       'Mastery lost to failed jobs isn\'t counted, so it can take a little more.';
     return `<div class="msx-crimeheat msx-mastplan" title="${escHtml(tip)}">🎯 <b>The road ahead</b> (from here, all the way):<br>${rows.join('<br>')}</div>`;
   }
@@ -5049,6 +5049,12 @@
       return { id, name: it.name || id, gain: it.gain, price: Number.isFinite(p) ? p : null }; })
       .sort((a, z) => (a.gain || 0) - (z.gain || 0) || (a.price || 0) - (z.price || 0));
   }
+  // 0.58.4: Catnip tea's nerve from the game's item data (`gain`), not a fixed +10 (user 2026-12-14: the nerve tools
+  // assumed +10). The data gives the plain item value; the page can show more with bonuses (e.g. +11).
+  function teaGain() {
+    const it = apiState && apiState.storeItems && apiState.storeItems.catnip;
+    return it && Number.isFinite(it.gain) && it.gain > 0 ? it.gain : 10;
+  }
   // `cd`: the game's own name for each bar's booster cooldown (0.57.5), from its sidebar (".vb-h b": Loaf, Zoomies, Cone
   // for health, Biscuits; aria "Zoomies 21h 18m on it", "Loaf full, room for another in 22m 54s"). Only on the page,
   // not in the API data, so written here.
@@ -7201,8 +7207,8 @@
     const tx = bar.querySelector('.msx-planbar-text');
     if (tx.textContent !== text) tx.textContent = text;
   }
-  const teaLine = (p) => (!p ? '' : p.tea === 'now' ? `🍵 You can drink ${p.teaLeft} Catnip tea${p.teaLeft === 1 ? '' : 's'} now: +10 nerve each to spend.`
-    : p.tea === 'later' ? `🍵 You can drink a Catnip tea at ${fmtTime(p.teaAt)} (before the reset): +10 nerve to spend then.`
+  const teaLine = (p) => (!p ? '' : p.tea === 'now' ? `🍵 You can drink ${p.teaLeft} Catnip tea${p.teaLeft === 1 ? '' : 's'} now: +${teaGain()} nerve each to spend.`
+    : p.tea === 'later' ? `🍵 You can drink a Catnip tea at ${fmtTime(p.teaAt)} (before the reset): +${teaGain()} nerve to spend then.`
       : p.tea === 'after' ? '🍵 Your next Catnip tea is after the reset.' : '🍵 No Catnip tea left today.');
   // Unlock this page: this page only (0.55.7). Turn off for good: to Account → Extra Info with that box highlighted, to
   // untick it there (user 2026-11-28). Turn back on now (Account): both back on (an "Unlock for now" from before 0.55.7
@@ -7321,7 +7327,7 @@
     const pick = cover.querySelector('.msx-teapick');
     const n = p ? teasBefore(p, until) : 0;
     const when = p && p.why === 'job' ? 'before your job ends' : 'before the reset';
-    const head = !p ? '' : n ? `🍵 You can drink ${n} more Catnip tea${n === 1 ? '' : 's'} ${when} (+10 nerve each, 2 h of cooldown each${p.tea === 'now' ? `, ${p.teaLeft} now` : `, next at ${fmtTime(p.teaAt)}`}).`
+    const head = !p ? '' : n ? `🍵 You can drink ${n} more Catnip tea${n === 1 ? '' : 's'} ${when} (+${teaGain()} nerve each, 2 h of cooldown each${p.tea === 'now' ? `, ${p.teaLeft} now` : `, next at ${fmtTime(p.teaAt)}`}).`
       : p.tea === 'none' ? '🍵 No Catnip tea left today.' : `🍵 No Catnip tea ${when} (your next one is at ${fmtTime(p.teaAt)}).`;
     if (txt.textContent !== head) txt.textContent = head;
     if (pick.hidden === !n) pick.hidden = !n;
