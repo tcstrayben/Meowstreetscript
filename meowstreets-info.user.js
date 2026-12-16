@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.6
+// @version      0.58.7
 // @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1096,7 +1096,22 @@
       .msx-railhead { display:none; }
       .msx-rail.msx-rail-phone > .msx-railhead { display:flex; flex:1 1 100%; align-items:center; justify-content:space-between; gap:8px; padding:7px 12px; background:transparent; border:0; color:var(--ms-bone, #e7ede1); font:inherit; font-size:13px; font-weight:600; cursor:pointer; text-align:left; }
       .msx-railhead .msx-railfold { color:var(--ms-smoke, #8d9289); font-weight:400; font-size:12px; }
-      .msx-rail.msx-rail-phone.msx-rail-folded > :not(.msx-railhead) { display:none !important; }
+      .msx-rail.msx-rail-folded > :not(.msx-railhead) { display:none !important; }
+      /* 🐾 0.58.7 (user 2026-12-15: "the left hand side info bar … should be minimizable"): the fold bar on computers too. */
+      .msx-rail:not(.msx-rail-phone) > .msx-railhead { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; box-sizing:border-box; padding:4px 10px; background:transparent; border:0; color:var(--ms-bone, #e7ede1); font:inherit; font-size:12px; font-weight:600; cursor:pointer; text-align:left; }
+      .msx-rail:not(.msx-rail-phone) > .msx-railhead + * { border-top:1px solid var(--msx-rail-line, var(--ms-line, rgba(231,237,225,.15))); }
+      /* 🛒 Whiskers watch (0.58.7) */
+      .msx-shopwatch { flex-direction:column; align-items:stretch; row-gap:4px; }
+      .msx-shopwatch .msx-sw-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+      .msx-shopwatch .msx-sw-gear { background:transparent; border:0; padding:0 2px; cursor:pointer; font-size:12px; line-height:1; color:inherit; }
+      .msx-shopwatch .msx-sw-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+      .msx-shopwatch .msx-sw-row .msx-sw-name { flex:1 1 auto; min-width:0; }
+      .msx-shopwatch .msx-sw-row.hit { box-shadow:inset 0 0 0 1px var(--ms-gold, #e9c46a); border-radius:4px; padding:1px 4px; background:rgba(233,196,106,.08); }
+      .msx-shopwatch small.msx-sw-empty { color:var(--ms-smoke, #8d9289); font-size:11px; }
+      .msx-shopwatch .msx-sw-pick { display:flex; flex-direction:column; gap:4px; padding:4px 0 2px; border-top:1px dashed var(--ms-line, rgba(231,237,225,.15)); }
+      .msx-shopwatch .msx-sw-pick label { display:flex; align-items:center; gap:4px; font-size:11.5px; }
+      .msx-shopwatch .msx-sw-pick input[type=number] { width:72px; margin-left:auto; font-size:11px; padding:1px 3px; background:rgba(0,0,0,.3); color:inherit; border:1px solid var(--ms-line, rgba(231,237,225,.25)); border-radius:3px; }
+      .msx-shopwatch .msx-sw-pick small { color:var(--ms-smoke, #8d9289); font-size:10.5px; }
       .msx-rail > .msx-ticker { margin:0; border:0; border-radius:0; background:transparent; padding:6px 10px; }
       .msx-rail > .msx-ticker + .msx-ticker { border-top:1px solid var(--msx-rail-line, var(--ms-line, rgba(231,237,225,.15))); }
       .msx-rail > .msx-ticker.soon { color:var(--ms-gold, #e9c46a); }
@@ -1525,7 +1540,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.6';
+  const SCRIPT_VERSION = '0.58.7';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -5138,14 +5153,78 @@
     if (el.innerHTML !== html) el.innerHTML = html;
   }
 
+  // ─── 🛒 Whiskers watch (0.58.7) ──────────────────────────────────────────
+  // User idea 2026-12-14, asked for 2026-12-15: "people can select the things they want to watch on the left hand side"
+  // and get flagged on cheap prices. A box under the booster rows: ⚙️ opens a list of every Whiskers & Co. item whose
+  // price moves hourly (from the game's own item data, so a new one shows up by itself); tick the ones to show, and
+  // optionally "flag at or under $X" (the normal price, the same figure the rows show). A watched item at or under its
+  // number gets a 🔔 and a gold outline. Only on the page (nothing sent); saved per browser in ms_shopwatch_v1 =
+  // { on: [item ids], under: { id: dollars } }. Nothing picked = a one-line hint.
+  const SHOPWATCH_KEY = 'ms_shopwatch_v1';
+  function shopWatch() {
+    const v = GM_getValue(SHOPWATCH_KEY, null) || {};
+    return { on: Array.isArray(v.on) ? v.on.map(String) : [], under: v.under && typeof v.under === 'object' ? v.under : {} };
+  }
+  function hourlyShopItems() {
+    const all = (apiState && apiState.storeItems) || {};
+    return Object.keys(all).filter((id) => all[id] && Number.isFinite(all[id].min) && Number.isFinite(all[id].max) && all[id].max > all[id].min)
+      .map((id) => ({ id, name: all[id].name || id })).sort((a, z) => a.name.localeCompare(z.name));
+  }
+  function shopWatchPickerHtml() {
+    const w = shopWatch();
+    return hourlyShopItems().map((x) => {
+      const u = Number(w.under[x.id]);
+      return `<label><input type="checkbox" data-sw-on="${escHtml(x.id)}"${w.on.includes(x.id) ? ' checked' : ''}> ${escHtml(x.name)}` +
+        `<input type="number" min="0" step="1" data-sw-under="${escHtml(x.id)}" placeholder="flag ≤ $" title="Flag it when the price is at or under this (normal price)"${u > 0 ? ` value="${u}"` : ''}></label>`;
+    }).join('') + '<small>Tick what to show. A number flags the item 🔔 at or under that price (normal price, before your discount).</small>';
+  }
+  function saveShopWatch(box) {
+    const on = [...box.querySelectorAll('input[data-sw-on]')].filter((i) => i.checked).map((i) => i.dataset.swOn);
+    const under = {};
+    box.querySelectorAll('input[data-sw-under]').forEach((i) => { const n = Math.round(Number(i.value)); if (i.value !== '' && n > 0) under[i.dataset.swUnder] = n; });
+    GM_setValue(SHOPWATCH_KEY, { on, under });
+  }
+  function updateShopWatch() {
+    let el = document.querySelector('.msx-shopwatch');
+    const items = apiState ? hourlyShopItems() : [];
+    if (!items.length) { el?.remove(); return; }
+    if (!el) {
+      const anchor = document.querySelector('.msx-consumable');
+      if (!anchor || !anchor.parentNode) return;
+      el = document.createElement('div');
+      el.className = 'msx-ticker msx-shopwatch';
+      el.innerHTML = '<div class="msx-sw-head"><b>🛒 Whiskers watch</b><button type="button" class="msx-sw-gear" title="Pick the items to watch, and a price to flag">⚙️</button></div><div class="msx-sw-rows"></div>';
+      anchor.after(el);
+      el.addEventListener('click', (e) => {
+        if (!e.target.closest('.msx-sw-gear')) return;
+        e.preventDefault();
+        const open = el.querySelector('.msx-sw-pick');
+        if (open) open.remove();
+        else { const p = document.createElement('div'); p.className = 'msx-sw-pick'; p.innerHTML = shopWatchPickerHtml(); el.appendChild(p); }
+      });
+      el.addEventListener('change', (e) => { if (e.target.closest('.msx-sw-pick')) { saveShopWatch(el); updateShopWatch(); } });
+    }
+    const w = shopWatch();
+    const rows = items.filter((x) => w.on.includes(x.id)).map((x) => {
+      const s = shopPriceInfo(x.id);
+      const u = Number(w.under[x.id]);
+      const hit = !!(s && u > 0 && !s.old && s.it.price <= u);
+      return `<div class="msx-sw-row${hit ? ' hit' : ''}"${hit ? ` title="${escHtml(`${x.name} is at or under your ${fmtMoney(u)}`)}"` : ''}><span class="msx-sw-name">${hit ? '🔔 ' : ''}${escHtml(x.name)}</span>${shopPriceHtml(x.id)}</div>`;
+    });
+    const html = rows.length ? rows.join('') : '<small class="msx-sw-empty">Pick Whiskers items to watch with ⚙️</small>';
+    const box = el.querySelector('.msx-sw-rows');
+    if (box.innerHTML !== html) box.innerHTML = html;
+  }
+
   // ─── One timer box under the vitals (sidebar, every page, 0.29.0) ────────
   // User request: the stock tick, tuna/catnip, companion and the other timers sit in one box right under the game's
   // money/energy/nerve/life/happy box (and above Overview), joined to it like part of the same box, with a line
   // between each timer. The pills keep being built where they always were; this moves them into the box each run.
   // The box copies the vitals box's own background, border and corners at run time (its exact style is the game's).
-  const RAIL_ORDER = ['.msx-ticker:not(.msx-chain):not(.msx-verifyrow):not(.msx-companion):not(.msx-consumable):not(.msx-heist):not(.msx-pvp):not(.msx-bank):not(.msx-cafe):not(.msx-pier)',
-    '.msx-consumable', '.msx-companion', '.msx-cafe', '.msx-pier', '.msx-chain', '.msx-heist', '.msx-pvp', '.msx-bank'];
+  const RAIL_ORDER = ['.msx-ticker:not(.msx-chain):not(.msx-verifyrow):not(.msx-companion):not(.msx-consumable):not(.msx-shopwatch):not(.msx-heist):not(.msx-pvp):not(.msx-bank):not(.msx-cafe):not(.msx-pier)',
+    '.msx-consumable', '.msx-shopwatch', '.msx-companion', '.msx-cafe', '.msx-pier', '.msx-chain', '.msx-heist', '.msx-pvp', '.msx-bank'];
   const RAIL_FOLD_KEY = 'ms_rail_folded_v1'; // 📱 the phone layout's box folded (0.56.2)
+  const RAIL_FOLD_DESK_KEY = 'ms_rail_folded_desk_v1'; // 🐾 the computer layout's box folded (0.58.7)
   function arrangeRail() {
     const vitals = document.querySelector('.sidebar .rail-vitals');
     if (!vitals || !vitals.parentNode) return;
@@ -5160,17 +5239,18 @@
     const home = phone ? strip : vitals;
     if (home.nextElementSibling !== rail) home.after(rail);
     rail.classList.toggle('msx-rail-phone', phone);
-    // The 🐾 bar only exists in the phone layout (the desktop box stays exactly as it was).
+    // The 🐾 bar: phones since 0.56.2, computers too since 0.58.7 (user 2026-12-15: "the left hand side info bar we have
+    // should be minimizable"). Each layout remembers its own choice.
+    const foldKey = phone ? RAIL_FOLD_KEY : RAIL_FOLD_DESK_KEY;
     let head = rail.querySelector(':scope > .msx-railhead');
-    if (!phone && head) { head.remove(); head = null; }
-    if (phone && !head) {
+    if (!head) {
       head = document.createElement('button');
       head.type = 'button';
       head.className = 'msx-railhead';
-      head.addEventListener('click', () => { GM_setValue(RAIL_FOLD_KEY, !GM_getValue(RAIL_FOLD_KEY, false)); arrangeRail(); });
+      head.addEventListener('click', () => { const k = rail.classList.contains('msx-rail-phone') ? RAIL_FOLD_KEY : RAIL_FOLD_DESK_KEY; GM_setValue(k, !GM_getValue(k, false)); arrangeRail(); });
     }
-    if (head && rail.firstElementChild !== head) rail.prepend(head);
-    const folded = phone && !!GM_getValue(RAIL_FOLD_KEY, false);
+    if (rail.firstElementChild !== head) rail.prepend(head);
+    const folded = !!GM_getValue(foldKey, false);
     rail.classList.toggle('msx-rail-folded', folded);
     const headHtml = `<span>🐾 Extra Info</span><span class="msx-railfold">${folded ? 'show ▾' : 'hide ▴'}</span>`;
     if (head && head.innerHTML !== headHtml) head.innerHTML = headHtml;
@@ -5284,7 +5364,7 @@
   setInterval(() => {
     // Redraw the Trading panel the moment an hourly store price runs out, so it shows "old price" straight away.
     if (tradingRefreshAt && Date.now() >= tradingRefreshAt) { tradingRefreshAt = 0; schedule(); }
-    updateCatClock(); ensureXpLine(); updateTicker(); updateCrewJobPill(); updateCrewBuffPill(); updateContractsPill(); updateStatsNudge(); updateVerifyPrompt(); updateLockLine(); updateChainPill(); drawLockCovers(); updateHeistPill(); updateCompanionPill(); updatePvpPill(); updateConsumablesPill(); updateBankPill(); updateCafePill(); updatePierPill(); readPierBoardPage(); arrangeRail(); ensureSuppliesNote(); }, 1000);
+    updateCatClock(); ensureXpLine(); updateTicker(); updateCrewJobPill(); updateCrewBuffPill(); updateContractsPill(); updateStatsNudge(); updateVerifyPrompt(); updateLockLine(); updateChainPill(); drawLockCovers(); updateHeistPill(); updateCompanionPill(); updatePvpPill(); updateConsumablesPill(); updateShopWatch(); updateBankPill(); updateCafePill(); updatePierPill(); readPierBoardPage(); arrangeRail(); ensureSuppliesNote(); }, 1000);
 
   // ─── Reading page text ─────────────────────────────────────────────────────
   // Page text without our own additions and without the chat column.
@@ -7648,6 +7728,7 @@
       updateCompanionPill();
       updatePvpPill();
       updateConsumablesPill();
+      updateShopWatch();
       updateBankPill();
       arrangeRail(); // all the timers into one box under the vitals (0.29.0)
       drawHiddenFeats();
