@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.5
-// @description  Crimes pages: the best place in each job with pay and XP per nerve, and on each job's page the game's success % with where every point comes from, heat, mastery and its unlocks. Claw Street Ex: logs stock prices and shows if a price looks low or high. Sidebar timers for stocks and your crew chain, a "Script data" checklist and a Mews event log, all kept on your computer. It also reads (never requests) the JSON the game's own pages fetch from their own API, for exact crime, merit and crew numbers. Optional sharing with the MeowStreets Info server starts only after you verify who you are with a Public game API key (Account page; the key is thrown away after the check unless you choose to lend it): then each kind of data has its own switch, with what it sends and who sees it (pooled stock history, Pier Nine fish, tides and dawn/dusk for the Discord pier card, mastery unlocks and job rank ladders). Nothing is sent to MeowStreets.
+// @version      0.58.6
+// @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
 // @supportURL   https://github.com/tcstrayben/Meowstreetscript/issues
@@ -1525,7 +1525,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.5';
+  const SCRIPT_VERSION = '0.58.6';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -7430,12 +7430,12 @@
       '<div class="msx-acc-key"><input type="password" id="msx-acc-key" autocomplete="off" spellcheck="false"> <button type="button" id="msx-acc-keysave">Verify</button> <button type="button" id="msx-acc-keydel">Remove key</button> <button type="button" id="msx-acc-forget">Stop sharing and forget me</button> <span id="msx-acc-keystate"></span></div>' +
       opt(null, 'msx-acc-keydata', 'Use my key for data', 'Off unless ticked: the server keeps your Public key to read public cat and crew pages. Untick and it\'s dropped.') + '</div>' +
       '<div class="msx-acc-card" id="msx-acc-areas"><h3>📡 Sharing</h3>' +
-      opt(null, 'msx-acc-share', 'City data <small>(needed for the rest)</small>', '<b>Sends</b> stock prices, Whiskers\' tuna and catnip prices, hidden feats, mastery unlocks, Pier Nine catches. <b>Everyone verified gets back</b> stock history, feat hints, unlock texts, the fish table, cats without a crew.<span id="msx-acc-allymarks"> Cataclysm (our alliance) also gets the ✔/✖ marks in Purrgatory.</span>') +
+      opt(null, 'msx-acc-share', 'City data <small>(needed for the rest)</small>', '<b>Sends</b> stock prices, Whiskers\' hourly prices, hidden feats, mastery unlocks, job ranks, Pier Nine catches and tides, the companion alley. <b>Everyone verified gets back</b> stock history, feat hints, unlock texts, the fish table, cats without a crew.<span id="msx-acc-allymarks"> Cataclysm (our alliance) also gets the ✔/✖ marks in Purrgatory.</span>') +
       opt('msx-acc-fightbox', 'msx-acc-fight', 'Fight info', '<b>Sends</b> gear seen in your fights, your own level and gear. <b>Cataclysm gets back</b> other cats\' last-seen gear.') +
       opt('msx-acc-statsbox', 'msx-acc-stats', '<span id="msx-stats">Battle stats</span>', 'Off unless ticked. <b>Sends</b> your base STR, DEF, SPD and DEX. Cataclysm\'s script users see them (dated), and the crew bot checks them against what you add to a crew job\'s odds. Untick to take them back.',
         '<label class="msx-acc-check msx-acc-minor" id="msx-acc-nudgerow"><input type="checkbox" id="msx-acc-statsnudge"> Remind me in the sidebar while I\'m not sharing them</label>') +
-      opt('msx-acc-crewbox', 'msx-acc-crew', 'Crew data', '<b>Sends</b> crew chain, jobs (seats and odds), heists you\'re in, contract rewards, treasury log, deposit rates, finished chains, heist results, the newest cat id. <b>Only your crew\'s leaders and Discord</b> see it. The bot also works out what each seat adds to a job\'s odds (no names).') +
-      opt('msx-acc-bankbox', 'msx-acc-bank', 'Bank deposits <small>(for my 💳 bank loan)</small>', 'Off unless ticked. <b>Sends</b> your open deposits (amount, rate, end time). <b>Only the crew\'s treasurers</b> see it.') +
+      opt('msx-acc-crewbox', 'msx-acc-crew', 'Crew data', '<b>Sends</b> crew chain, jobs (seats and odds) and finished jobs in full, heists you\'re in, contract rewards, your crime record (🧭), the treasury log and Supplies tab, deposit rates, finished chains, heist results, your busts (no names), the newest cat id. <b>Only your crew\'s leaders and Discord</b> see it. The bot also works out what each seat adds to a job\'s odds (no names). The bot now reads the treasury, supplies and job history from the game\'s API itself; what the script sends there is a backup.') +
+      opt('msx-acc-bankbox', 'msx-acc-bank', 'Bank deposits <small>(for my 💳 bank loan)</small>', 'Off unless ticked. <b>Sends</b> your open deposits (amount, rate, end time). <b>Only the crew\'s treasurers</b> see it. The bot can also read them with a Self key you lend it; this is a backup.') +
       sub('Never sent: cash, email, messages.') + '</div>' +
       '</div>';
     placeAccountBox(box);
