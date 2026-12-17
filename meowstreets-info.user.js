@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.7
+// @version      0.58.8
 // @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -247,7 +247,10 @@
       // Cat Café pet and brush (0.41.0): when each can be done again, and what it gives right now.
       if (raw.cafe && typeof raw.cafe === 'object') {
         const p = raw.cafe.pet || {}, b = raw.cafe.brush || {};
-        out.cafe = { petAt: Number(p.readyAt) || 0, petGain: p.gain, petPrice: p.price, brushAt: Number(b.readyAt) || 0, brushGain: b.gain, brushPrice: b.price };
+        out.cafe = { petAt: Number(p.readyAt) || 0, petGain: p.gain, petPrice: p.price, brushAt: Number(b.readyAt) || 0, brushGain: b.gain, brushPrice: b.price,
+          // 0.58.8 (user 2026-12-16: "pet me cat … and it still says i should go there"): the game marked the café as
+          // changed but left it out of the reply, so these are our old times: shown as unknown, never as "ready".
+          stale: Array.isArray(raw._stale) && raw._stale.some((k) => k === 'cafe' || k.startsWith('cafe.')) };
       }
       // Pier Nine (0.42.0): casts today, the bucket (each fish's grams, value and when it goes off) and the fish book.
       const pier = raw.pier && typeof raw.pier === 'object' ? readPier(raw.pier) : null;
@@ -1540,7 +1543,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.7';
+  const SCRIPT_VERSION = '0.58.8';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -4355,11 +4358,11 @@
       if (anchor.classList.contains('msx-ticker')) anchor.after(el); else anchor.parentNode.insertBefore(el, anchor);
     }
     const now = Date.now();
-    const part = (label, at) => (at > now ? `${label} ${fmtClock(at - now)}` : `${label} <b>ready</b>`);
+    const part = (label, at) => (at > now ? `${label} ${fmtClock(at - now)}` : c.stale ? `${label} ?` : `${label} <b>ready</b>`);
     const html = `${CAFE_ICON}${part('Pet', c.petAt)} · ${part('Brush', c.brushAt)}`;
     if (el.innerHTML !== html) el.innerHTML = html;
-    el.classList.toggle('soon', c.petAt <= now || c.brushAt <= now);
-    const when = (at) => (at > now ? `ready at ${fmtTime(at)}` : 'ready now');
+    el.classList.toggle('soon', !c.stale && (c.petAt <= now || c.brushAt <= now));
+    const when = (at) => (at > now ? `ready at ${fmtTime(at)}` : c.stale ? 'not known (the game changed it since; open the Café once to refresh)' : 'ready now');
     const gives = (g, p, what) => (Number.isFinite(g) && Number.isFinite(p) ? `, +${g} ${what} for $${n0(p)}` : '');
     setTitle(el, `Cat Café. Pet a cat: ${when(c.petAt)}${gives(c.petGain, c.petPrice, 'happiness')}. ` +
       `Brush a cat: ${when(c.brushAt)}${gives(c.brushGain, c.brushPrice, 'nerve')}. Figures as of your last page load.`);
@@ -5094,7 +5097,9 @@
     const lowest = gp ? raw.price <= raw.min : it.price <= it.min;
     const band = pos > 0.75 ? 'top' : pos > 0.5 ? 'high' : pos > 0.25 ? 'mid' : 'low';
     const bags = lowest ? 3 : pos <= 0.05 ? 2 : pos <= 0.10 ? 1 : 0;
-    return { it, pos, band, bags, old: it.until > 0 && it.until <= Date.now() };
+    // 0.58.8 (user 2026-12-16: "I just want to see the actual price"): `pay` = the game's own price, what the shop
+    // charges you (with your discount); `it.price` stays the normal one (bot, hover).
+    return { it, pos, band, bags, pay: Number.isFinite(raw.price) ? raw.price : it.price, old: it.until > 0 && it.until <= Date.now() };
   }
   function shopPriceHtml(id) {
     const s = shopPriceInfo(id);
@@ -5102,13 +5107,13 @@
     const { it } = s;
     const f = { label: it.name || id };
     const word = { top: 'top 25% (dear)', high: 'upper middle', mid: 'lower middle', low: 'lowest 25% (cheap)' }[s.band];
-    const title = `${f.label} at Whiskers & Co. now: ${fmtMoney(it.price)} (normal price${it.disc ? '; your discount takes some off in the store' : ''}). ` +
+    const title = `${f.label} at Whiskers & Co. now: ${fmtMoney(s.pay)}${s.pay !== it.price ? ` for you (${fmtMoney(it.price)} before your discount)` : ''}. ` +
       `It moves every hour between ${fmtMoney(it.min)} and ${fmtMoney(it.max)}; now at ${Math.round(s.pos * 100)}% of that (0% = lowest): ${word}.` +
       (s.bags === 3 ? ' This is the lowest it can be.' : s.bags ? ` In the lowest ${s.bags === 2 ? '5' : '10'}%.` : '') +
       (it.until ? (s.old ? ` The price changed at ${fmtTime(it.until)}; it updates on your next page load.` : ` Next price at ${fmtTime(it.until)}.`) : '');
     // The game's own Whiskers & Co. icon (sidebar nav: <use href="#ms-market">), user request 0.38.1.
     const shopIcon = '<svg class="ms-icon msx-shopico" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ms-market"></use></svg>';
-    return `<span class="msx-shopprice${s.old ? ' old' : ''}" title="${escHtml(title)}">${shopIcon}<b class="msx-pq msx-pq-${s.band}">${fmtMoney(it.price)}</b>` +
+    return `<span class="msx-shopprice${s.old ? ' old' : ''}" title="${escHtml(title)}">${shopIcon}<b class="msx-pq msx-pq-${s.band}">${fmtMoney(s.pay)}</b>` +
       `<small>${fmtMoney(it.min)}–${fmtMoney(it.max)}</small>${GOLDBAG_SVG.repeat(s.bags)}</span>`;
   }
 
@@ -5136,7 +5141,7 @@
         (list.length ? '\nWhiskers & Co. now (normal price): ' + list.map((x) => `${x.name}${x.gain ? ` +${x.gain}` : ''}${x.price ? ` $${fmtInt(x.price)}${x.gain ? ` ($${fmtInt(Math.round(x.price / x.gain))} a point)` : ''}` : ''}`).join(' · ') + '.' : '');
       return `<span class="msx-itemcol" title="${escHtml(title)}"><span class="msx-item">${ITEM_ICONS[f.icon] || ''}<b class="msx-cdname">${f.cd}</b> ` +
         `<span class="msx-cdleft">${cdText}</span><small class="msx-uses${r.uses ? '' : ' full'}">${r.uses} now</small></span>` +
-        `<span class="msx-cdnext"><small>${next}</small>${shopPriceHtml(f.main)}</span></span>`;
+        `<span class="msx-cdnext"><small>${next}</small></span></span>`; // the price moved to 🛒 Whiskers watch (0.58.8)
     });
     let el = document.querySelector('.msx-consumable');
     if (!el) {
@@ -5148,7 +5153,7 @@
       el.className = 'msx-ticker msx-consumable msx-pill-link';
       if (anchor.classList.contains('msx-ticker')) anchor.after(el); else anchor.parentNode.insertBefore(el, anchor);
     }
-    setTitle(el, 'Your four booster cooldowns: Loaf (energy), Zoomies (nerve), Biscuits (happiness) and Cone (health). How many you can take now, when another fits (any item on that bar adds 2 h, up to 24 h) and the Whiskers & Co. price now, from the game’s own data. Hover a row for every item on it');
+    setTitle(el, 'Your four booster cooldowns: Loaf (energy), Zoomies (nerve), Biscuits (happiness) and Cone (health). How many you can take now and when another fits (any item on that bar adds 2 h, up to 24 h; the live prices are in 🛒 Whiskers watch below), from the game’s own data. Hover a row for every item on it');
     const html = bits.join('');
     if (el.innerHTML !== html) el.innerHTML = html;
   }
@@ -5161,22 +5166,25 @@
   // number gets a 🔔 and a gold outline. Only on the page (nothing sent); saved per browser in ms_shopwatch_v1 =
   // { on: [item ids], under: { id: dollars } }. Nothing picked = a one-line hint.
   const SHOPWATCH_KEY = 'ms_shopwatch_v1';
+  // 0.58.8 (user 2026-12-16): the tuna and tea prices left the booster rows; so nobody loses them, a cat that never
+  // picked anything starts with Premium tuna and Catnip tea ticked. Once saved (even all unticked) that choice stands.
+  const SHOPWATCH_DEFAULT = ['tuna', 'catnip'];
   function shopWatch() {
-    const v = GM_getValue(SHOPWATCH_KEY, null) || {};
+    const v = GM_getValue(SHOPWATCH_KEY, null) || { on: SHOPWATCH_DEFAULT };
     return { on: Array.isArray(v.on) ? v.on.map(String) : [], under: v.under && typeof v.under === 'object' ? v.under : {} };
   }
   function hourlyShopItems() {
     const all = (apiState && apiState.storeItems) || {};
     return Object.keys(all).filter((id) => all[id] && Number.isFinite(all[id].min) && Number.isFinite(all[id].max) && all[id].max > all[id].min)
-      .map((id) => ({ id, name: all[id].name || id })).sort((a, z) => a.name.localeCompare(z.name));
+      .map((id) => ({ id, name: all[id].name || id })); // the game's own order = the Whiskers page's (user 2026-12-16)
   }
   function shopWatchPickerHtml() {
     const w = shopWatch();
     return hourlyShopItems().map((x) => {
       const u = Number(w.under[x.id]);
       return `<label><input type="checkbox" data-sw-on="${escHtml(x.id)}"${w.on.includes(x.id) ? ' checked' : ''}> ${escHtml(x.name)}` +
-        `<input type="number" min="0" step="1" data-sw-under="${escHtml(x.id)}" placeholder="flag ≤ $" title="Flag it when the price is at or under this (normal price)"${u > 0 ? ` value="${u}"` : ''}></label>`;
-    }).join('') + '<small>Tick what to show. A number flags the item 🔔 at or under that price (normal price, before your discount).</small>';
+        `<input type="number" min="0" step="1" data-sw-under="${escHtml(x.id)}" placeholder="flag ≤ $" title="Flag it when the price is at or under this (what you pay)"${u > 0 ? ` value="${u}"` : ''}></label>`;
+    }).join('') + '<small>Tick what to show. A number flags the item 🔔 at or under that price (what you pay, as the shop shows it).</small>';
   }
   function saveShopWatch(box) {
     const on = [...box.querySelectorAll('input[data-sw-on]')].filter((i) => i.checked).map((i) => i.dataset.swOn);
@@ -5208,7 +5216,7 @@
     const rows = items.filter((x) => w.on.includes(x.id)).map((x) => {
       const s = shopPriceInfo(x.id);
       const u = Number(w.under[x.id]);
-      const hit = !!(s && u > 0 && !s.old && s.it.price <= u);
+      const hit = !!(s && u > 0 && !s.old && s.pay <= u);
       return `<div class="msx-sw-row${hit ? ' hit' : ''}"${hit ? ` title="${escHtml(`${x.name} is at or under your ${fmtMoney(u)}`)}"` : ''}><span class="msx-sw-name">${hit ? '🔔 ' : ''}${escHtml(x.name)}</span>${shopPriceHtml(x.id)}</div>`;
     });
     const html = rows.length ? rows.join('') : '<small class="msx-sw-empty">Pick Whiskers items to watch with ⚙️</small>';
