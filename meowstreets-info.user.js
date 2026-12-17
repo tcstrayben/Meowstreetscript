@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.8
+// @version      0.58.9
 // @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1543,7 +1543,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.8';
+  const SCRIPT_VERSION = '0.58.9';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2406,12 +2406,16 @@
   }
   const agoShort = (ms) => (ms < 3600000 ? `${Math.max(1, Math.floor(ms / 60000))}m` : ms < 48 * 3600000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 86400000)}d`);
 
-  // The game's player table: the badge goes right after the name button in each row. Rows are virtual (re-used as you
+  // Each name in the game's player table: a button until mid-December 2026, now a link to the cat's page
+  // (<a class="reg-hit" href="/cat/223" aria-label="Tiber, ID 223, rank 46, level 31, Odd Tuna Cult">, API log
+  // 2026-12-17 "playerpage"). Matched either way (0.58.9; the button-only match hid every Players tag).
+  const REG_HIT = '.reg-item .reg-hit[aria-label]';
+  // The game's player table: the badge goes right after the name in each row. Rows are virtual (re-used as you
   // scroll), so each badge remembers whose it is and is moved or removed when the row changes.
   function markMuggableRows() {
     if (location.pathname.replace(/\/+$/, '') !== '/players') return;
     const mug = muggable();
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const c = m ? mug[m[1]] : null;
       let tag = b.nextElementSibling && b.nextElementSibling.classList.contains('msx-muggable') ? b.nextElementSibling : null;
@@ -2421,7 +2425,7 @@
       setTitle(tag, muggableTitle(c));
     });
     // 🛡️ ready time, after the name (and the bag, if any).
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const info = m && playerInfo(m[1]);
       // With an API key, a lying-low cat gets the game's own shield time (0.44.0); otherwise our mug time + 1 h.
@@ -2438,7 +2442,7 @@
       setTitle(tag, safeTitle(s));
     });
     // ½ XP tag, last in the row (after the name, bag and 🛡️).
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const h = m ? halfXpUntil(m[1]) : null;
       const host = b.parentElement;
@@ -2453,7 +2457,7 @@
     });
     // 🕒 last action (0.56.9), last in the name cell. A cat whose page was read over a day ago may have played since: "?".
     const missing = [];
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const id = m ? Number(m[1]) : null;
       const c = id ? seenCats.get(id) : null;
@@ -2475,7 +2479,7 @@
     if (missing.length) wantSeen(missing);
     // 💸 what a cat took when it last hit you (0.49.5), right after the game's own "Hit you 1 day ago" tag. Only when it
     // took money (a fight it lost or a leave takes nothing).
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const hit = m && playerInfo(m[1]) && playerInfo(m[1]).hitYou;
       const row = b.closest('.reg-item');
@@ -2489,7 +2493,7 @@
       setTitle(tag, `What this cat took from you when it last hit you (${new Date(hit.at).toUTCString().slice(5, 22)} UTC), from the game's own list.`);
     });
     // ⚔️ last seen stats (total + top two) and gear (hover), last of all.
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/, ID (\d+),/);
       const g = m ? catGear(m[1]) : null;
       const host = b.parentElement;
@@ -2594,9 +2598,9 @@
 
 
   // Fallback when the script missed the replies (it loads after the first one on a fresh reload): the rendered rows,
-  // button.reg-hit aria-label "Mags, ID 72, rank 1, level 15, Odd Tuna Cult" + span.reg-crew (Screenshots 348–351).
+  // .reg-hit aria-label "Mags, ID 72, rank 1, level 15, Odd Tuna Cult" + span.reg-crew (Screenshots 348–351).
   function readPlayerRows() {
-    document.querySelectorAll('.reg-item button.reg-hit[aria-label]').forEach((b) => {
+    document.querySelectorAll(REG_HIT).forEach((b) => {
       const m = b.getAttribute('aria-label').match(/^(.+?), ID (\d+), rank (\d+), level (\d+)(?:, (.*))?$/);
       if (!m) return;
       const crewEl = b.closest('.reg-item').querySelector('.reg-crew');
