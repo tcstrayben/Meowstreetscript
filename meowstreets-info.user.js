@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.58.9
+// @version      0.59.0
 // @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1543,7 +1543,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.58.9';
+  const SCRIPT_VERSION = '0.59.0';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -2363,6 +2363,17 @@
     const c = muggable()[String(id)];
     return c ? ` <span class="msx-muggable" title="${escHtml(muggableTitle(c))}">${MONEYBAG_SVG}</span>` : '';
   };
+  // 💰 Muggable list above the Players list (0.59.0, user request 2026-12-17 "add a list of those muggable players we
+  // know about to the top of the page in player search"): every cat with the bag, from the saved mugs (so it does not
+  // depend on how far the game's list was scrolled), biggest mug first. Name = the newest one a mug was saved with.
+  function muggableList() {
+    const names = {};
+    Object.values(GM_getValue(MUGS_KEY, null) || {}).forEach((x) => {
+      if (x.n && (!names[x.v] || (x.at || 0) >= names[x.v].at)) names[x.v] = { n: x.n, at: x.at || 0 };
+    });
+    return Object.entries(muggable()).map(([id, c]) => ({ id: Number(id), name: (names[id] && names[id].n) || 'Cat ' + id, ...c }))
+      .sort((a, b) => b.best - a.best || b.last - a.last);
+  }
   // ─── 🕒 Last action beside each name on Players → Search (0.56.9, user request 2026-12-08) ───
   // The game's list has no last-action time (only each cat's own page). With crew sharing on, the script asks the crew
   // bot for the cats in each list reply it gets (POST /v1/seen { ids ≤ 100 } -> { cats: [[id, lastAt (0 = never did
@@ -2611,7 +2622,7 @@
 
   // Profile link (user request, 0.27.1): a plain link the player clicks, opening the game's own profile page in a new
   // tab so the list stays open. Profile pages live at /cat/<id> (the page then loads /api/cat?id=...).
-  const catLink = (c) => `<a class="msx-cat-link" href="/cat/${encodeURIComponent(c.id)}" target="_blank" rel="noopener" title="Open ${escHtml(c.name)}'s profile"><b>${escHtml(c.name)}</b></a>${muggableBadge(c.id)}${safeTag(c.id, c.lyingLow)}${halfXpTag(c.id)}${gearTag(c.id)}`;
+  const catLink = (c, bag = true) => `<a class="msx-cat-link" href="/cat/${encodeURIComponent(c.id)}" target="_blank" rel="noopener" title="Open ${escHtml(c.name)}'s profile"><b>${escHtml(c.name)}</b></a>${bag ? muggableBadge(c.id) : ''}${safeTag(c.id, c.lyingLow)}${halfXpTag(c.id)}${gearTag(c.id)}`;
   const agoText = (ms) => { const h = Math.floor(ms / 3600000); return h >= 1 ? `${h}h ago` : `${Math.max(1, Math.floor(ms / 60000))}m ago`; };
   // Redraws only when the html itself changed: compared with what was last written, not el.innerHTML (the browser
   // writes some of it back differently, so that check redrew the No crew list on every page change and its scroll
@@ -2648,10 +2659,22 @@
     if (!list) return;
     syncCrewless();
     readPlayerRows();
-    // Order above the game's list: No crew, then New cats.
-    const nc = playerList('msx-nocrew'), nw = playerList('msx-newcats');
+    // Order above the game's list: 💰 Muggable (0.59.0), No crew, then New cats.
+    const mg = playerList('msx-muggablelist'), nc = playerList('msx-nocrew'), nw = playerList('msx-newcats');
     if (nw.nextElementSibling !== list) list.before(nw);
     if (nc.nextElementSibling !== nw) nw.before(nc);
+    if (mg.nextElementSibling !== nc) nc.before(mg);
+    const mugList = muggableList();
+    setHtml(mg.querySelector('summary'), `💰 Muggable: ${mugList.length} cat${mugList.length === 1 ? '' : 's'}`);
+    setHtml(mg.querySelector('.msx-nc-body'), '<p class="msx-nc-note">Cats the crew has mugged for over $1,000 at least twice, biggest mug first. Counted from Crew → Crew attacks and your own attacks, as this browser has seen them.</p>' +
+      (mugList.length ? '<ul>' + mugList.map((c) => {
+        const info = playerInfo(c.id);
+        const lvl = info && info.level != null ? ` [${info.level}]` : '';
+        const crew = info ? (info.none ? ' · no crew' : info.crew ? ' · ' + escHtml(info.crew) : '') : '';
+        return `<li>${catLink({ id: c.id, name: (info && info.name) || c.name }, false)}${lvl} <small>${c.times} big mugs · biggest ${fmtMoney(c.best)}` +
+          `${c.last ? ' · last ' + new Date(c.last).toUTCString().slice(5, 11) : ''}${crew}</small></li>`;
+      }).join('') + '</ul>'
+        : '<p class="msx-nc-note">None yet. Open Crew → Crew attacks to count the crew\'s mugs.</p>'));
 
     const fromApi = players.api.size > 0;
     const all = [...(fromApi ? players.api : players.rows).values()];
