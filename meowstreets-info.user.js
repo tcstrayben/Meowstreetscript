@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MeowStreets Extra Info
 // @namespace    https://meowstreets.com
-// @version      0.59.0
+// @version      0.59.1
 // @description  Display-only helper: it reads the data the game's own pages already load and adds numbers beside them. It never clicks or plays for you. Crimes: the best place in each job with $ and XP per nerve, the game's success % with every point explained, heat, mastery and the road to it, a 🧭 crime coach hint, and optional locks that only block your own click (heat, nerve before the reset, crew job picks). Sidebar: crew box, booster cooldowns, Whiskers prices, stock tick, heist, companion, PvP, bank, café and pier timers, exact XP. Extras on Claw Street Ex, Heists, Crew (jobs, contracts, pay), Cat Tree, Merits, Players, Purrgatory, Pier Nine, Trading and Whiskers & Co. Optional sharing with the crew's MeowStreets Info bot starts only after you verify with a Public game API key, with one switch per kind of data (Account → Extra Info). It reads the official game API only to check a key's type and shield times; nothing is sent to MeowStreets.
 // @author       Strayben
 // @homepageURL  https://github.com/tcstrayben/Meowstreetscript
@@ -1543,7 +1543,7 @@
   const VERIFY_URL = 'https://purrfamily.duckdns.org/v1/verify';
   // ⬆️ This script's version, sent with every message to the bot (0.55.9, user 2026-12-03: outdated scripts are cut off
   // and told to update). Keep it the same as @version (dev-tests/partialstate_test.js checks).
-  const SCRIPT_VERSION = '0.59.0';
+  const SCRIPT_VERSION = '0.59.1';
   const VERIFY_GRACE_UNTIL = Date.UTC(2026, 10, 16, 9, 0);
   let verifyState = null; // { ok, text } for the Account page
   function shareCode() {
@@ -4425,8 +4425,9 @@
   // The game's own names (Fish book, 2026-11-06). Over the fence is marked Risky in the game.
   const PIER_SPOTS = { boards: 'Under the boards', outflow: 'The outflow', end: 'The end', fence: 'Over the fence' };
   const spotName = (s) => PIER_SPOTS[s] || (s ? s.charAt(0).toUpperCase() + s.slice(1) : '?');
-  // The game's own names (Fish book, 2026-11-06); a kind not listed is its id, capitalised.
-  const FISH_NAMES = { bass: 'Sea bass', mullet: 'Grey mullet', goldfish: 'Flushed goldfish', crab: 'Shore crab', carp: 'Three-eyed carp', conger: 'Conger eel', boot: 'Old boot', can: 'Tin can', cone: 'Traffic cone' };
+  // The game's own names (Fish book, 2026-11-06; the new junk 2026-12-19: Fish book "18 of 26"); a kind not listed is its
+  // id, capitalised.
+  const FISH_NAMES = { bass: 'Sea bass', mullet: 'Grey mullet', goldfish: 'Flushed goldfish', crab: 'Shore crab', carp: 'Three-eyed carp', conger: 'Conger eel', boot: 'Old boot', can: 'Tin can', cone: 'Traffic cone', trolley: 'Shopping trolley', duck: 'Rubber duck', phone: 'Somebody\'s phone' };
   const fishName = (f) => FISH_NAMES[f] || (f ? f.charAt(0).toUpperCase() + f.slice(1) : '?');
   const kg = (g) => (g / 1000).toFixed(1) + ' kg';
   // Over a day: "2d 10h"; under: the usual h:mm:ss.
@@ -4505,7 +4506,7 @@
   // never opens or clicks it). The page shows kg to one decimal, so grams are to the nearest 100 g; when the reply above
   // gave the same board, its exact grams are kept. A fish name that matches no known kind skips the whole reading
   // rather than send a wrong fish. Read again at most every 30 min while unchanged (the Sunday close-to-reset reading).
-  const PIER_KINDS = ['bluefin', 'swordfish', 'turbot', 'stingray', 'catfish', 'octopus', 'sardine', 'puffer', 'moonfish', 'koi', 'herring', 'monkfish', 'carp', 'bass', 'crab', 'mullet', 'conger', 'goldfish', 'boot', 'can', 'cone'];
+  const PIER_KINDS = ['bluefin', 'swordfish', 'turbot', 'stingray', 'catfish', 'octopus', 'sardine', 'puffer', 'moonfish', 'koi', 'herring', 'monkfish', 'carp', 'bass', 'crab', 'mullet', 'conger', 'goldfish', 'boot', 'can', 'cone', 'trolley', 'duck', 'phone'];
   const PIER_BOARD_REREAD_MS = 30 * 60000;
   let pierBoardSig = '';
   function readPierBoardPage() {
@@ -4869,7 +4870,9 @@
   // Harbour sense, the fishing level (user request 2026-11-08: "display our fishing level, and look into if it effects
   // anything"). From `pier.sense`: each fish KEPT counts toward the next level (a crew member checked: nothing past the
   // 10 a day). Levels seen: 2 took 25 fish, 3 takes 35. What it does, as far as the game says: at level 3 "Junk gives
-  // itself away in the water" (`reads: "junk"`). The Feats page has a ladder for it: Wet paws 5, Regular 10, Old salt
+  // itself away in the water" (`reads: "junk"`). Since the pier's new look (game build 20261219T203129Z) `reads` and the
+  // Fish book's line under the level are gone (the fish shadows carry the kind instead), so nothing new is learnt about
+  // later levels; what the crew learnt before stays. The Feats page has a ladder for it: Wet paws 5, Regular 10, Old salt
   // 15, Harbourmaster's nightmare 20.
   const SENSE_FEATS = [[5, 'Wet paws'], [10, 'Regular'], [15, 'Old salt'], [20, 'Harbourmaster\'s nightmare']];
   const SENSE_READS = { junk: 'junk shows itself in the water' };
@@ -4914,7 +4917,7 @@
       if (!c) { if (l === s.level + 1) lines.push(`<b>Level ${l}:</b> nobody in the crew has reached it yet`); break; }
       const takes = c.fish ? `; then ${c.fish} fish to level ${l + 1}` : '';
       const w = what(l);
-      lines.push(`<b>Level ${l}:</b> ${w ? escHtml(w) : 'reached in the crew; what it does isn\'t known yet (open the Fish book at that level to share it)'}${takes}`);
+      lines.push(`<b>Level ${l}:</b> ${w ? escHtml(w) : 'reached in the crew; what it does isn\'t known (since 19 Dec 2026 the game no longer says)'}${takes}`);
     }
     return lines.length ? `<div class="msx-pf-dim">Next (from the crew): ${lines.join(' · ')}</div>` : '';
   }
